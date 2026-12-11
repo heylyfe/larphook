@@ -1,0 +1,19 @@
+schema_version = 1
+
+[mod]
+id = "larp.bolt-on"
+name = "Bolt-On"
+version = "1.0.0"
+author = "LarpHook"
+description = "Gun attachments: muzzle, barrel, optic, underbarrel, magazine, stock, ammo and cosmetic parts."
+type = "lua"
+entry = "main.lua"
+
+[compatibility]
+larphook = ">=0.2.0, <1.0.0"
+
+[permissions]
+storage = true
+input = false
+ui = false
+network = false

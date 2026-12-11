@@ -1,0 +1,24 @@
+# Bolt-On reads this file at load and logs the planned stats.
+# There is no UI yet, so this is how you use the planner in game.
+#
+# family: pistol, smg, rifle, sniper, lmg or shotgun.
+# rounds: the gun's magazine size, so the log can show the round count.
+# items: one entry per slot. A slot you leave out stays at the stock part.
+#        The full list is in docs/ATTACHMENTS_MOD.md.
+#
+# Example below: a quiet, steady rifle. It should log
+#   config loadout rifle: damage 93  recoil 60  ...  price 4400
+# then one line per part, for example
+#   change muzzle.suppressor: damage -8, recoil -12, ... price 1200
+
+family = "rifle"
+rounds = 30
+
+[items]
+muzzle = "muzzle.suppressor"
+barrel = "barrel.long"
+optic = "optic.reddot"
+underbarrel = "underbarrel.angled"
+magazine = "magazine.extended"
+stock = "stock.heavy"
+ammo = "ammo.subsonic"

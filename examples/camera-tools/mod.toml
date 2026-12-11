@@ -1,0 +1,19 @@
+schema_version = 1
+
+[mod]
+id = "example.camera-tools"
+name = "Camera Tools"
+version = "1.0.0"
+author = "LarpHook"
+description = "Camera tools that stay off until the host provides camera.control"
+type = "lua"
+entry = "main.lua"
+
+[compatibility]
+larphook = ">=0.2.0, <1.0.0"
+
+[permissions]
+storage = false
+input = false
+ui = false
+network = false

@@ -1,0 +1,24 @@
+LarpHook third-party notices
+
+LarpHook itself is GPL-3.0-or-later.
+
+Rust crates (versions resolved in Cargo.lock):
+
+  serde, serde_json        MIT OR Apache-2.0
+  toml, toml_edit          MIT OR Apache-2.0
+  semver                   MIT OR Apache-2.0
+  thiserror                MIT OR Apache-2.0
+  sha2, digest             MIT OR Apache-2.0
+  zip                      MIT
+  clap                     MIT OR Apache-2.0
+  tempfile                 MIT OR Apache-2.0
+  getrandom, rustix        MIT OR Apache-2.0
+  mlua                     MIT
+  lua-src / Lua 5.4.7      MIT (Copyright Lua.org, PUC-Rio)
+
+Each crate keeps its own copyright and licence text in the Cargo registry
+source. No crate is modified. The Lua runtime is built from the upstream 5.4.7
+sources bundled by lua-src.
+
+LarpHook does not redistribute game files, game code, fonts, textures or any
+other copyrighted asset.

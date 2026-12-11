@@ -1,0 +1,13 @@
+schema_version = 1
+
+[mod]
+id = "your.native-id"
+name = "Your Native Plugin"
+version = "1.0.0"
+author = "Your name"
+description = "Trusted native code"
+type = "native"
+entry = "your.native-id.dll"
+
+[compatibility]
+larphook = ">=0.2.0, <1.0.0"

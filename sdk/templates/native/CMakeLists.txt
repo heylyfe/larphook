@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(your_native_id LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_library(your_native_id SHARED plugin.cpp)
+target_include_directories(your_native_id PRIVATE "${LARPHOOK_SDK}/include")

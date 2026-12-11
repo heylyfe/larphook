@@ -1,0 +1,19 @@
+[package]
+name = "larphook-diagnostics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "LarpHook session records, safe mode and diagnostic exports"
+
+[dependencies]
+larphook-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

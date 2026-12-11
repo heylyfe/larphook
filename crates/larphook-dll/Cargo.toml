@@ -1,0 +1,21 @@
+[package]
+name = "larphook-dll"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "LarpHook.dll: the native mod the LarpCity mods folder loads"
+
+[lib]
+name = "LarpHook"
+crate-type = ["cdylib"]
+
+[dependencies]
+larphook-core.workspace = true
+larphook-runtime.workspace = true
+larphook-win.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+
+[lints]
+workspace = true

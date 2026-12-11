@@ -1,0 +1,148 @@
+# Test report
+
+Date: 2026-12-11. Environment: Linux x64 container (Intel Xeon Platinum 8488C,
+2 vCPU, 3 GB RAM), Rust 1.98.1, no game and no GPU.
+
+## Automated tests
+
+```text
+cargo test --workspace
+132 passed, 0 failed
+```
+
+| Crate | Tests |
+|---|---|
+| `larphook-core` | 39 |
+| `larphook-events` | 8 |
+| `larphook-scheduler` | 9 |
+| `larphook-packages` | 27 |
+| `larphook-host` | 10 |
+| `larphook-lua` | 15 |
+| `larphook-diagnostics` | 3 |
+| `larphook-runtime` (unit) | 12 |
+| `larphook-runtime` (examples) | 5 |
+| `larphook-runtime` (native lifecycle) | 4 (+1 on Windows) |
+| C ABI layout (C, gcc) | 1 program |
+
+Coverage includes: config migration and quarantine, log rotation, event ordering
+and panic isolation, bounded queues, timer coalescing, dependency cycles and
+conflicts, archive traversal and size limits, rollback, sandbox globals,
+infinite-loop interruption, memory limits, storage key escapes, duplicate-free
+reload, failed reload rollback, session recovery, mod quarantine, every example
+package loading in the real runtime, the C ABI layout, and native package
+lifecycle through a mock loader (init with a compatible API, reverse-order
+shutdown, rejected init, disabled native packages). One Windows-only test loads
+the example DLL with the real `LoadLibraryW` loader. It ran on Windows x64 and
+is skipped when `LARPHOOK_TEST_NATIVE_DLL` is unset.
+
+## Checks run
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
+| `cargo test --workspace` | 132 pass |
+| `cargo test --workspace` (Windows x64, `LARPHOOK_TEST_NATIVE_DLL` set) | 133 pass, 0 failed, 5 ignored (benchmarks) |
+| `cargo build -p larphook-dll` (Linux cdylib) | Pass |
+| `cargo check -p larphook-win --target x86_64-pc-windows-msvc` | Pass |
+| `gcc -std=c11 tests/abi/abi_layout.c` | Pass (32-byte struct, expected offsets) |
+| CLI smoke test (doctor/create/list/validate/pack/install/disable/enable/rollback) | Pass |
+| Doctor on a fresh install layout | Correct: only the missing Windows DLL is reported |
+| `cargo build --release -p larphook-dll` (Windows x64, MSVC) | Pass; exports `LarpHook_GetAPI` |
+| Example native package build (`cl`, Windows x64) | Pass; exports the two plugin functions |
+| `the_windows_loader_initialises_a_real_plugin_dll` (Windows) | Pass; real `LoadLibraryW` init and shutdown |
+
+## Windows build
+
+On Windows x64 (Visual Studio 2022, MSVC 14.44, Windows SDK 10.0.26100) the
+release build links: `LarpHook.dll` exports `LarpHook_GetAPI`. The example
+package builds with `cl` and exports `LarpHook_PluginInit` and
+`LarpHook_PluginShutdown`. This needed one SDK fix: `sdk/include/larphook.h` now
+declares both exports with `__declspec(dllexport)`; without it the example did
+not compile (C2375, different linkage).
+
+Inside the Linux container, `cargo check -p larphook-dll --target
+x86_64-pc-windows-msvc` still stops in `mlua`'s bundled Lua C sources: no
+`windows.h` there.
+
+## Benchmarks
+
+Release build, this container, framework only. These are not game measurements.
+
+| Measurement | Result |
+|---|---|
+| Idle runtime tick (scheduler + event pump) | 149 ns |
+| Lua timer callback per tick | 520 ns |
+| Event dispatch, 100 subscribers | 12.3 µs (123 ns each) |
+| Hot reload | 286 µs |
+| Log line | 1.46 µs |
+
+Method: `cargo test -p larphook-runtime --release --test benchmarks -- --ignored --nocapture`.
+Each figure is a mean over 100–50,000 iterations. The brief's targets for idle
+overhead (< 0.2 ms per frame) and script budget (< 1 ms) are met by the
+framework alone. Game frame impact is unmeasured because no frame hook exists.
+
+## Windows native package checklist
+
+Run this on Windows x64 with the MSVC C++ tools and the Windows SDK. Steps 1–3
+and the loader ran on Windows x64. Steps 4–6 (the game) were not completed; the
+in-game load is not tested.
+
+1. Build the host DLL: `cargo build --release -p larphook-dll`. Copy
+   `target\release\LarpHook.dll` and `package\mods\LarpHook\` into
+   `Larp\mods\`.
+2. Build the example package:
+   `cmake -S examples\native-example -B build -A x64` and
+   `cmake --build build --config Release`. Copy
+   `build\Release\larphook_native_example.dll` and `mod.toml` into
+   `Larp\mods\LarpHook\packages\native.example\`.
+3. Enable native packages: set `security.allow_native_packages = true` in
+   `Larp\mods\LarpHook\config.toml`. Edit the file while the game is closed.
+4. Start LarpCity through the mod-loading command (`run --execute`), then exit
+   the game in the normal way.
+5. Open `Larp\mods\LarpHook\logs\larphook.log` and confirm these lines, in this
+   order:
+   - `[native] native example started` (from `LarpHook_PluginInit`)
+   - `[packages] [native.example] native plugin loaded`
+   - `[native] [native.example] shutdown`
+   - `[native] native example stopped` (from `LarpHook_PluginShutdown`)
+   - `[core] stopped`
+6. Run the negative case: set `allow_native_packages = false` and start again.
+   Confirm the log has no `[packages] [native.example] native plugin loaded`
+   line and no `[native] [native.example] shutdown` line, and that
+   `initialised with N package(s)` does not count `native.example`.
+
+Record these facts:
+
+| Item | Value |
+|---|---|
+| Date and tester | |
+| Windows build and game version | |
+| LarpHook commit | |
+| Step 1–6 result: pass or fail | |
+| Log lines from step 5, copied as-is | |
+| Exact error text, if a step failed | |
+| `native example started` and `native example stopped` each appear once | |
+| Shutdown ran before `[core] stopped` | |
+| Game exited without a crash or hang | |
+| Negative case rejected the package | |
+
+After a pass, update the native lifecycle row in `docs/COMPATIBILITY.md` and
+remove the "not tested on Windows" markers. A DLL placed in `Larp\mods\` still
+gets no init or shutdown call; record that as a separate case.
+
+## Not tested
+
+- A full in-game session. `LarpHook.dll` loaded once in `larp.exe` and the
+  native init ran, but that run was stopped, so an in-game shutdown and a clean
+  exit are not tested.
+- `LARP_NO_MODS=1` and ViceHook coexistence in the real loader.
+- In-game FPS, frame time, VRAM usage and crash behaviour.
+- The in-game overlay (not implemented).
+- Windows execution of the C ABI inside the game. The Windows `LoadLibraryW`
+  loader and the native init/shutdown ran on Windows x64 against the example
+  DLL, outside the game.
+- Long sessions on real hardware, and frame-generation interaction.
+
+`MockHost` is a test double and is not reachable from the shipped DLL path: the
+DLL constructs `DetachedHost`, which refuses every game operation.

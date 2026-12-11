@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+      - name: Build cdylib and CLI
+        run: cargo build --workspace --release -p larphook-dll -p larphook-cli
+      - name: C ABI layout
+        run: |
+          cc -std=c11 -I sdk/include tests/abi/abi_layout.c -o /tmp/abi_layout
+          /tmp/abi_layout
+
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --workspace
+      - name: Build DLL and CLI
+        run: cargo build --workspace --release -p larphook-dll -p larphook-cli
+      - name: Native SDK example
+        run: |
+          cmake -S examples/native-example -B build-native -A x64
+          cmake --build build-native --config Release
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: larphook-win64
+          path: |
+            target/release/LarpHook.dll
+            target/release/larphook-cli.exe

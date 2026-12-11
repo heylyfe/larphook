@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bolt-On loadout editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#sheet">Skip to the sheet</a>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="dot" aria-hidden="true"></span>
+    <h1>Bolt-On</h1>
+    <p>Loadout editor</p>
+  </div>
+  <div class="controls">
+    <label class="field">
+      <span>Gun family</span>
+      <select id="family">
+        <option value="pistol">Pistol</option>
+        <option value="smg">SMG</option>
+        <option value="rifle" selected>Rifle</option>
+        <option value="sniper">Sniper</option>
+        <option value="lmg">LMG</option>
+        <option value="shotgun">Shotgun</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Stance</span>
+      <select id="stance">
+        <option value="aim" selected>Aim</option>
+        <option value="hip">Hip</option>
+        <option value="braced">Braced</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Magazine size</span>
+      <input id="rounds" type="number" min="1" max="999" step="1" value="30" inputmode="numeric">
+    </label>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="parts" aria-labelledby="parts-title">
+    <h2 id="parts-title">Parts</h2>
+    <p class="hint">Pick one part per slot. A slot left on stock changes nothing.</p>
+    <div id="slots" class="slots"></div>
+  </section>
+
+  <section id="sheet" class="sheet" aria-labelledby="sheet-title" aria-live="polite">
+    <div class="sheet-head">
+      <h2 id="sheet-title">Sheet</h2>
+      <span id="price" class="price">0</span>
+    </div>
+
+    <p id="conflict" class="conflict" hidden></p>
+
+    <table class="stats">
+      <caption class="sr">Stats against the stock gun. Percent fields start at 100.</caption>
+      <thead>
+        <tr><th scope="col">Stat</th><th scope="col">Value</th><th scope="col">Change</th></tr>
+      </thead>
+      <tbody id="stats"></tbody>
+    </table>
+
+    <h3>Change per part</h3>
+    <pre id="changes" class="log">No part fitted.</pre>
+
+    <p id="net" class="log net">net vs stock: none</p>
+
+    <div class="actions">
+      <button id="export" type="button">Export config.toml</button>
+      <button id="copy" type="button">Copy summary</button>
+      <button id="reset" type="button" class="ghost">Reset</button>
+    </div>
+    <p id="status" class="status" role="status"></p>
+
+    <details id="export-box" class="export-box" hidden>
+      <summary>config.toml</summary>
+      <textarea id="export-text" rows="12" spellcheck="false" readonly></textarea>
+    </details>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>This editor writes the mod's <code>config.toml</code>. It does not touch the game. LarpHook has no render or input hook, so there is no in-game menu.</p>
+  <p>Numbers come from <code>examples/bolt-on/main.lua</code>. Edit <code>catalogue.json</code>, then run <code>node embed.js</code>.</p>
+</footer>
+
+<!-- CATALOGUE:START -->
+<script type="application/json" id="catalogue-data">{"schema":1,"source":"examples/bolt-on/main.lua","slots":["muzzle","barrel","optic","underbarrel","magazine","stock","ammo","charm","paint"],"families":{"muzzle":["pistol","smg","rifle","sniper","lmg","shotgun"],"barrel":["smg","rifle","sniper","lmg"],"optic":["pistol","smg","rifle","sniper","lmg","shotgun"],"underbarrel":["smg","rifle","sniper","lmg"],"magazine":["pistol","smg","rifle","sniper","lmg"],"stock":["smg","rifle","sniper","lmg"],"ammo":["pistol","smg","rifle","sniper","lmg","shotgun"],"charm":["pistol","smg","rifle","sniper","lmg","shotgun"],"paint":["pistol","smg","rifle","sniper","lmg","shotgun"]},"conflicts":[{"a":"barrel.short","b":"underbarrel.bipod","reason":"A short barrel leaves no room for a bipod."},{"a":"magazine.drum","b":"stock.folding","reason":"A drum magazine blocks a folding stock."}],"items":[{"id":"muzzle.none","slot":"muzzle","name":"Bare muzzle","price":0,"effect":{},"tags":[],"default":true,"cosmetic":false},{"id":"muzzle.suppressor","slot":"muzzle","name":"Suppressor","price":1200,"effect":{"damage":-8,"recoil":-12,"range":-12,"ads":6,"noise":-55,"move":-3},"tags":[],"default":false,"cosmetic":false},{"id":"muzzle.oilcan","slot":"muzzle","name":"Oil-can suppressor","price":250,"effect":{"damage":-5,"recoil":-6,"range":-18,"ads":3,"noise":-45,"move":-1},"tags":["junk"],"default":false,"cosmetic":false},{"id":"muzzle.compensator","slot":"muzzle","name":"Compensator","price":700,"effect":{"recoil":-18,"spread":6,"noise":8,"ads":2,"move":-1},"tags":[],"default":false,"cosmetic":false},{"id":"muzzle.brake","slot":"muzzle","name":"Muzzle brake","price":800,"effect":{"recoil":-24,"spread":5,"noise":25,"move":-2},"tags":[],"default":false,"cosmetic":false},{"id":"muzzle.flashhider","slot":"muzzle","name":"Flash hider","price":300,"effect":{"spread":-6,"recoil":-4,"noise":5},"tags":[],"default":false,"cosmetic":false},{"id":"barrel.none","slot":"barrel","name":"Stock barrel","price":0,"effect":{},"tags":[],"default":true,"cosmetic":false},{"id":"barrel.long","slot":"barrel","name":"Long barrel","price":900,"effect":{"range":18,"damage":6,"ads":10,"move":-4,"noise":8},"tags":[],"default":false,"cosmetic":false},{"id":"barrel.short","slot":"barrel","name":"Short barrel","price":600,"effect":{"ads":-12,"move":5,"range":-14,"spread":8,"noise":5},"tags":[],"default":false,"cosmetic":false},{"id":"barrel.heavy","slot":"barrel","name":"Heavy barrel","price":850,"effect":{"recoil":-14,"spread":-8,"ads":12,"move":-6},"tags":[],"default":false,"cosmetic":false},{"id":"barrel.light","slot":"barrel","name":"Light barrel","price":700,"effect":{"move":8,"ads":-6,"recoil":8,"spread":4},"tags":[],"default":false,"cosmetic":false},{"id":"optic.irons","slot":"optic","name":"Iron sights","price":0,"effect":{"zoom":1},"tags":[],"default":true,"cosmetic":false},{"id":"optic.reddot","slot":"optic","name":"Red dot","price":500,"effect":{"zoom":1.2,"ads":-8,"spread":-4,"move":-2},"tags":[],"default":false,"cosmetic":false},{"id":"optic.holo","slot":"optic","name":"Holographic sight","price":750,"effect":{"zoom":1.4,"ads":-6,"spread":-5,"move":-2},"tags":[],"default":false,"cosmetic":false},{"id":"optic.prism2x","slot":"optic","name":"2x prism","price":900,"effect":{"zoom":2,"ads":4,"spread":-8,"range":10},"tags":[],"default":false,"cosmetic":false},{"id":"optic.scope4x","slot":"optic","name":"4x scope","price":1500,"effect":{"zoom":4,"ads":14,"spread":-14,"range":25},"tags":[],"default":false,"cosmetic":false},{"id":"optic.scope8x","slot":"optic","name":"8x scope","price":2400,"effect":{"zoom":8,"ads":28,"spread":-18,"range":40,"move":-4},"tags":[],"default":false,"cosmetic":false},{"id":"optic.thermal","slot":"optic","name":"Thermal scope","price":6000,"effect":{"zoom":3,"ads":18,"range":20,"spread":-6,"move":-5},"tags":["heat"],"default":false,"cosmetic":false},{"id":"optic.nightvision","slot":"optic","name":"Night vision","price":3000,"effect":{"zoom":1.6,"ads":6,"move":-3},"tags":["dark"],"default":false,"cosmetic":false},{"id":"optic.canted","slot":"optic","name":"Canted sight","price":350,"effect":{"ads":-6,"spread":-2,"move":-1},"tags":[],"default":false,"cosmetic":false},{"id":"underbarrel.none","slot":"underbarrel","name":"Nothing","price":0,"effect":{},"tags":[],"default":true,"cosmetic":false},{"id":"underbarrel.angled","slot":"underbarrel","name":"Angled grip","price":400,"effect":{"recoil":-8,"spread":-4,"ads":-5,"move":-2},"tags":[],"default":false,"cosmetic":false},{"id":"underbarrel.vertical","slot":"underbarrel","name":"Vertical grip","price":450,"effect":{"recoil":-14,"spread":-2,"ads":4,"move":-2},"tags":[],"default":false,"cosmetic":false},{"id":"underbarrel.bipod","slot":"underbarrel","name":"Bipod","price":800,"effect":{"ads":10,"move":-8},"tags":[],"default":false,"cosmetic":false,"conditional":{"braced":{"recoil":-30,"spread":-10}}},{"id":"underbarrel.laser","slot":"underbarrel","name":"Laser","price":600,"effect":{"move":-1},"tags":["beam"],"default":false,"cosmetic":false,"conditional":{"hip":{"spread":-18}}},{"id":"underbarrel.flashlight","slot":"underbarrel","name":"Flashlight","price":250,"effect":{"move":-2},"tags":["light"],"default":false,"cosmetic":false},{"id":"underbarrel.sling","slot":"underbarrel","name":"Sling","price":200,"effect":{"ads":-6,"move":2,"reload":5},"tags":["swap"],"default":false,"cosmetic":false},{"id":"magazine.standard","slot":"magazine","name":"Standard magazine","price":0,"effect":{},"tags":[],"default":true,"cosmetic":false},{"id":"magazine.extended","slot":"magazine","name":"Extended magazine","price":500,"effect":{"capacity":50,"reload":12,"move":-2},"tags":[],"default":false,"cosmetic":false},{"id":"magazine.drum","slot":"magazine","name":"Drum magazine","price":1400,"effect":{"capacity":150,"reload":45,"ads":12,"move":-10},"tags":[],"default":false,"cosmetic":false},{"id":"magazine.quickdraw","slot":"magazine","name":"Quick-draw magazine","price":650,"effect":{"reload":-25,"capacity":-15},"tags":[],"default":false,"cosmetic":false},{"id":"magazine.taped","slot":"magazine","name":"Taped pair","price":150,"effect":{"capacity":100,"reload":35,"move":-3},"tags":["junk"],"default":false,"cosmetic":false},{"id":"stock.standard","slot":"stock","name":"Stock stock","price":0,"effect":{},"tags":[],"default":true,"cosmetic":false},{"id":"stock.heavy","slot":"stock","name":"Heavy stock","price":600,"effect":{"recoil":-20,"ads":14,"move":-8},"tags":[],"default":false,"cosmetic":false},{"id":"stock.light","slot":"stock","name":"Light stock","price":550,"effect":{"ads":-12,"move":6,"recoil":10},"tags":[],"default":false,"cosmetic":false},{"id":"stock.folding","slot":"stock","name":"Folding stock","price":400,"effect":{"ads":-8,"move":4,"recoil":6},"tags":["fold"],"default":false,"cosmetic":false},{"id":"stock.riser","slot":"stock","name":"Cheek riser","price":350,"effect":{"spread":-8,"range":8,"ads":4},"tags":[],"default":false,"cosmetic":false},{"id":"ammo.standard","slot":"ammo","name":"Standard ammo","price":0,"effect":{"pen":1},"tags":[],"default":true,"cosmetic":false},{"id":"ammo.ap","slot":"ammo","name":"Armour-piercing ammo","price":400,"effect":{"damage":-8,"range":10,"pen":2},"tags":[],"default":false,"cosmetic":false},{"id":"ammo.hollow","slot":"ammo","name":"Hollow-point ammo","price":350,"effect":{"damage":14,"range":-10,"pen":0},"tags":[],"default":false,"cosmetic":false},{"id":"ammo.tracer","slot":"ammo","name":"Tracer ammo","price":150,"effect":{"spread":-5,"damage":-2,"pen":1},"tags":["trace"],"default":false,"cosmetic":false},{"id":"ammo.rubber","slot":"ammo","name":"Rubber ammo","price":200,"effect":{"damage":-45,"recoil":-10,"noise":-10,"pen":0},"tags":["stun"],"default":false,"cosmetic":false},{"id":"ammo.subsonic","slot":"ammo","name":"Subsonic ammo","price":300,"effect":{"noise":-25,"range":-15,"damage":-5,"pen":1},"tags":[],"default":false,"cosmetic":false},{"id":"charm.brass-olive","slot":"charm","name":"Brass olive","price":150,"effect":{},"tags":[],"default":false,"cosmetic":true},{"id":"charm.spent-case","slot":"charm","name":"Spent case","price":60,"effect":{},"tags":[],"default":false,"cosmetic":true},{"id":"paint.olive","slot":"paint","name":"Olive paint","price":300,"effect":{},"tags":[],"default":false,"cosmetic":true},{"id":"paint.worn","slot":"paint","name":"Worn paint","price":450,"effect":{},"tags":[],"default":false,"cosmetic":true}]}</script>
+<!-- CATALOGUE:END -->
+
+<!-- THUMBS:START -->
+<script type="application/json" id="thumb-data">{}</script>
+<!-- THUMBS:END -->
+
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+[package]
+name = "larphook-win"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "LarpHook Windows loader glue: DllMain, module paths, host fingerprint"
+
+[dependencies]
+larphook-core.workspace = true
+larphook-host.workspace = true
+
+[lints]
+workspace = true

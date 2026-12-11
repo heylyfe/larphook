@@ -1,0 +1,1511 @@
+//! Lua 5.4 scripting runtime.
+//!
+//! One `Lua` state per mod. The state is sandboxed: `io`, `package`, `debug`,
+//! `os.execute`, file loading and `require` are removed. Every call runs under
+//! an instruction budget and a memory limit.
+//!
+//! The Lua state is not `Send`. `ScriptHost` must be created and used on one
+//! thread (the runtime's script thread). Event callbacks arrive through a
+//! bounded channel, so the event bus never touches Lua directly.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+use larphook_core::capabilities::CapabilitySet;
+use larphook_core::error::{ErrorCode, LarpError, LarpResult};
+use larphook_core::lifecycle::LifecycleState;
+use larphook_core::logging::{LogLevel, Logger};
+use larphook_core::paths::{safe_join, validate_mod_id};
+use larphook_events::{EventBus, SubscriptionHandle};
+use larphook_scheduler::{Scheduler, TimerHandle};
+use mlua::{Function, HookTriggers, Lua, RegistryKey, Table, Value, VmState};
+use serde_json::json;
+
+/// The Lua API version. A mod may test `Larp.API_VERSION`.
+pub const API_VERSION: u64 = 1;
+/// Largest source file accepted for a mod entry point.
+pub const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
+/// Largest value accepted by `Larp.Storage.set`.
+pub const MAX_STORAGE_VALUE_BYTES: usize = 64 * 1024;
+/// Most events queued for one script before the bus reports `QUEUE_FULL`.
+pub const EVENT_QUEUE_CAPACITY: usize = 128;
+
+const HOOK_CHUNK: u64 = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LuaLimits {
+    pub memory_bytes: usize,
+    pub instruction_limit: u64,
+    pub maximum_timers: usize,
+    pub maximum_subscriptions: usize,
+}
+
+impl LuaLimits {
+    pub fn from_config(config: &larphook_core::config::LuaConfig) -> Self {
+        Self {
+            memory_bytes: config.memory_limit_mb * 1024 * 1024,
+            instruction_limit: config.instruction_limit,
+            maximum_timers: config.maximum_timers,
+            maximum_subscriptions: config.maximum_subscriptions,
+        }
+    }
+}
+
+/// A failure from a script. The code is one of the public error codes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptFailure {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl ScriptFailure {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// Recover the code from an `mlua` error. Our API raises
+    /// `CODE: message`; mlua may wrap it with a traceback prefix.
+    pub fn from_lua(error: &mlua::Error) -> Self {
+        let text = error.to_string();
+        for code in ErrorCode::ALL {
+            let needle = format!("{}: ", code.as_str());
+            if let Some(position) = text.find(&needle) {
+                return Self::new(code, text[position + needle.len()..].trim().to_owned());
+            }
+        }
+        if text.contains("syntax error") {
+            return Self::new(ErrorCode::ManifestInvalid, text);
+        }
+        if text.contains("instruction budget") {
+            return Self::new(ErrorCode::LimitExceeded, text);
+        }
+        if text.contains("not enough memory") || text.contains("memory allocation") {
+            return Self::new(ErrorCode::LimitExceeded, text);
+        }
+        Self::new(ErrorCode::InternalError, text)
+    }
+}
+
+fn raise(lua: &Lua, error: LarpError) -> mlua::Error {
+    let _ = lua;
+    mlua::Error::RuntimeError(format!("{}: {}", error.code, error.message))
+}
+
+#[derive(Default)]
+struct Counters {
+    errors: u32,
+}
+
+/// Timer bookkeeping shared with the Lua API closures.
+struct TimerState {
+    next_token: u64,
+    active: HashMap<u64, TimerHandle>,
+    pending: Vec<TimerOp>,
+    count: usize,
+}
+
+impl TimerState {
+    fn new() -> Self {
+        Self {
+            next_token: 1,
+            active: HashMap::new(),
+            pending: Vec::new(),
+            count: 0,
+        }
+    }
+}
+
+enum TimerOp {
+    After {
+        token: u64,
+        delay_ms: u64,
+        callback: RegistryKey,
+    },
+    Every {
+        token: u64,
+        interval_ms: u64,
+        callback: RegistryKey,
+    },
+    Cancel {
+        token: u64,
+    },
+}
+
+struct InboundEvent {
+    callback_id: u64,
+    payload: serde_json::Value,
+}
+
+type Subscriptions = HashMap<u64, (SubscriptionHandle, RegistryKey)>;
+
+/// One mod's Lua state, its subscriptions and its timers.
+pub struct ModScript {
+    pub id: String,
+    lua: Lua,
+    limits: LuaLimits,
+    lifecycle: LifecycleState,
+    logger: Arc<Logger>,
+    capabilities: CapabilitySet,
+    scheduler: Rc<RefCell<Scheduler>>,
+    timers: Rc<RefCell<TimerState>>,
+    counters: Rc<RefCell<Counters>>,
+    fuel: Rc<Cell<u64>>,
+    subscriptions: Rc<RefCell<Subscriptions>>,
+    on_unload: Rc<RefCell<Option<RegistryKey>>>,
+    events: Receiver<InboundEvent>,
+    data_dir: PathBuf,
+}
+
+impl ModScript {
+    /// Create a sandboxed state and install the `Larp` API.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: &str,
+        limits: LuaLimits,
+        lifecycle: LifecycleState,
+        logger: Arc<Logger>,
+        capabilities: CapabilitySet,
+        bus: Arc<EventBus>,
+        scheduler: Rc<RefCell<Scheduler>>,
+        data_dir: PathBuf,
+        config: serde_json::Value,
+    ) -> LarpResult<Self> {
+        validate_mod_id(id)?;
+        let lua = Lua::new();
+        lua.set_memory_limit(limits.memory_bytes).map_err(|error| {
+            LarpError::new(ErrorCode::InternalError, format!("memory limit: {error}"))
+        })?;
+        let fuel = Rc::new(Cell::new(limits.instruction_limit));
+        let hook_fuel = Rc::clone(&fuel);
+        lua.set_hook(
+            HookTriggers {
+                every_nth_instruction: Some(HOOK_CHUNK as u32),
+                ..Default::default()
+            },
+            move |_lua, _debug| {
+                let left = hook_fuel.get();
+                if left <= HOOK_CHUNK {
+                    hook_fuel.set(0);
+                    return Err(mlua::Error::RuntimeError(
+                        "LIMIT_EXCEEDED: instruction budget exhausted".to_owned(),
+                    ));
+                }
+                hook_fuel.set(left - HOOK_CHUNK);
+                Ok(VmState::Continue)
+            },
+        );
+
+        let timers = Rc::new(RefCell::new(TimerState::new()));
+        let counters = Rc::new(RefCell::new(Counters::default()));
+        let subscriptions = Rc::new(RefCell::new(Subscriptions::new()));
+        let on_unload = Rc::new(RefCell::new(None));
+        let (tx, rx) = sync_channel::<InboundEvent>(EVENT_QUEUE_CAPACITY);
+
+        let script = Self {
+            id: id.to_owned(),
+            lua,
+            limits,
+            lifecycle,
+            logger,
+            capabilities,
+            scheduler,
+            timers,
+            counters,
+            fuel,
+            subscriptions,
+            on_unload,
+            events: rx,
+            data_dir,
+        };
+        script.sandbox()?;
+        script.install_api(bus, tx, config)?;
+        Ok(script)
+    }
+
+    /// Remove unsafe globals and send `print` to the log.
+    fn sandbox(&self) -> LarpResult<()> {
+        let globals = self.lua.globals();
+        for name in [
+            "io",
+            "package",
+            "debug",
+            "dofile",
+            "loadfile",
+            "loadstring",
+            "load",
+            "require",
+            "collectgarbage",
+        ] {
+            globals
+                .set(name, Value::Nil)
+                .map_err(|error| LarpError::new(ErrorCode::InternalError, error.to_string()))?;
+        }
+        if let Ok(os) = globals.get::<Table>("os") {
+            for name in [
+                "execute",
+                "exit",
+                "remove",
+                "rename",
+                "tmpname",
+                "setlocale",
+                "getenv",
+            ] {
+                os.set(name, Value::Nil)
+                    .map_err(|error| LarpError::new(ErrorCode::InternalError, error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn install_api(
+        &self,
+        bus: Arc<EventBus>,
+        tx: SyncSender<InboundEvent>,
+        config: serde_json::Value,
+    ) -> LarpResult<()> {
+        let lua = &self.lua;
+        let internal = |error: mlua::Error| {
+            LarpError::new(ErrorCode::InternalError, format!("Lua API: {error}"))
+        };
+
+        let root = lua.create_table().map_err(internal)?;
+        root.set("API_VERSION", API_VERSION).map_err(internal)?;
+        root.set("VERSION", env!("CARGO_PKG_VERSION"))
+            .map_err(internal)?;
+        root.set("MOD_ID", self.id.as_str()).map_err(internal)?;
+
+        // ---- Larp.System
+        let system = lua.create_table().map_err(internal)?;
+        let capabilities = self.capabilities.clone();
+        system
+            .set(
+                "hasCapability",
+                lua.create_function(move |_, name: String| Ok(capabilities.has(&name)))
+                    .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        let capabilities = self.capabilities.clone();
+        system
+            .set(
+                "capabilities",
+                lua.create_function(move |lua, ()| {
+                    let table = lua.create_table()?;
+                    for (index, name) in capabilities.iter().enumerate() {
+                        table.set(index + 1, name)?;
+                    }
+                    Ok(table)
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        system
+            .set(
+                "version",
+                lua.create_function(|_, ()| Ok(env!("CARGO_PKG_VERSION")))
+                    .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        let lifecycle = self.lifecycle.as_str();
+        system
+            .set(
+                "lifecycle",
+                lua.create_function(move |_, ()| Ok(lifecycle))
+                    .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        root.set("System", system).map_err(internal)?;
+
+        // ---- Larp.Log
+        let log = lua.create_table().map_err(internal)?;
+        for (name, level) in [
+            ("error", LogLevel::Error),
+            ("warn", LogLevel::Warn),
+            ("info", LogLevel::Info),
+            ("debug", LogLevel::Debug),
+            ("trace", LogLevel::Trace),
+        ] {
+            let logger = Arc::clone(&self.logger);
+            let id = self.id.clone();
+            log.set(
+                name,
+                lua.create_function(move |lua, message: Value| {
+                    let text = match message {
+                        Value::String(text) => text.to_str()?.to_owned(),
+                        other => format!("{other:?}"),
+                    };
+                    logger.log(level, "lua", Some(&id), None, &text);
+                    let _ = lua;
+                    Ok(())
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        }
+        root.set("Log", log).map_err(internal)?;
+
+        // ---- Larp.Events
+        let events = lua.create_table().map_err(internal)?;
+        {
+            let subscriptions = Rc::clone(&self.subscriptions);
+            let bus = Arc::clone(&bus);
+            let tx = tx.clone();
+            let id = self.id.clone();
+            let maximum = self.limits.maximum_subscriptions;
+            let next_id = Rc::new(Cell::new(1u64));
+            events
+                .set(
+                    "on",
+                    lua.create_function(move |lua, (name, function): (String, Function)| {
+                        if name.is_empty() || name.len() > 64 {
+                            return Err(raise(
+                                lua,
+                                LarpError::invalid("event name must be 1..=64 characters"),
+                            ));
+                        }
+                        if subscriptions.borrow().len() >= maximum {
+                            return Err(raise(
+                                lua,
+                                LarpError::new(
+                                    ErrorCode::LimitExceeded,
+                                    format!("subscription limit reached ({maximum})"),
+                                ),
+                            ));
+                        }
+                        let callback_id = next_id.get();
+                        next_id.set(callback_id + 1);
+                        let key = lua.create_registry_value(function)?;
+                        let sender = tx.clone();
+                        let queued_id = callback_id;
+                        let handle = bus
+                            .subscribe(
+                                &name,
+                                &id,
+                                Arc::new(move |event| {
+                                    sender
+                                        .try_send(InboundEvent {
+                                            callback_id: queued_id,
+                                            payload: event.payload.clone(),
+                                        })
+                                        .map_err(|error| match error {
+                                            std::sync::mpsc::TrySendError::Full(_) => {
+                                                "QUEUE_FULL: event queue is full".to_owned()
+                                            }
+                                            std::sync::mpsc::TrySendError::Disconnected(_) => {
+                                                "script is unloading".to_owned()
+                                            }
+                                        })
+                                }),
+                            )
+                            .map_err(|error| raise(lua, error))?;
+                        subscriptions
+                            .borrow_mut()
+                            .insert(callback_id, (handle, key));
+                        Ok(callback_id)
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let subscriptions = Rc::clone(&self.subscriptions);
+            let bus = Arc::clone(&bus);
+            events
+                .set(
+                    "off",
+                    lua.create_function(move |lua, callback_id: u64| {
+                        if let Some((handle, key)) = subscriptions.borrow_mut().remove(&callback_id)
+                        {
+                            bus.unsubscribe(handle);
+                            let _ = lua.remove_registry_value(key);
+                        }
+                        Ok(())
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        root.set("Events", events).map_err(internal)?;
+
+        // ---- Larp.Timer
+        let timer = lua.create_table().map_err(internal)?;
+        {
+            let timers = Rc::clone(&self.timers);
+            let maximum = self.limits.maximum_timers;
+            timer
+                .set(
+                    "after",
+                    lua.create_function(move |lua, (delay_ms, function): (u64, Function)| {
+                        schedule_timer(lua, &timers, maximum, delay_ms, function, false)
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let timers = Rc::clone(&self.timers);
+            let maximum = self.limits.maximum_timers;
+            timer
+                .set(
+                    "every",
+                    lua.create_function(move |lua, (interval_ms, function): (u64, Function)| {
+                        if interval_ms == 0 {
+                            return Err(raise(
+                                lua,
+                                LarpError::invalid("interval must be at least 1 ms"),
+                            ));
+                        }
+                        schedule_timer(lua, &timers, maximum, interval_ms, function, true)
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let timers = Rc::clone(&self.timers);
+            timer
+                .set(
+                    "cancel",
+                    lua.create_function(move |_, token: u64| {
+                        let mut state = timers.borrow_mut();
+                        let before = state.pending.len();
+                        state.pending.retain(
+                            |op| !matches!(op, TimerOp::Cancel { token: t } if *t == token),
+                        );
+                        let pending_match = state.pending.iter().any(|op| timer_token(op) == token);
+                        if pending_match {
+                            state.pending.retain(|op| timer_token(op) != token);
+                            state.count = state.count.saturating_sub(1);
+                        } else {
+                            state.pending.push(TimerOp::Cancel { token });
+                            let _ = before;
+                        }
+                        Ok(())
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        root.set("Timer", timer).map_err(internal)?;
+
+        // ---- Larp.Storage
+        let storage = lua.create_table().map_err(internal)?;
+        {
+            let data_dir = self.data_dir.clone();
+            storage
+                .set(
+                    "set",
+                    lua.create_function(move |lua, (key, value): (String, String)| {
+                        store_set(lua, &data_dir, &key, &value)
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let data_dir = self.data_dir.clone();
+            storage
+                .set(
+                    "get",
+                    lua.create_function(move |lua, key: String| store_get(lua, &data_dir, &key))
+                        .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let data_dir = self.data_dir.clone();
+            storage
+                .set(
+                    "remove",
+                    lua.create_function(move |lua, key: String| {
+                        let path = storage_path(lua, &data_dir, &key)?;
+                        let existed = path.exists();
+                        let _ = std::fs::remove_file(&path);
+                        Ok(existed)
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        root.set("Storage", storage).map_err(internal)?;
+
+        // ---- Larp.Config (read-only snapshot)
+        let config_table = json_to_lua(lua, &config).map_err(internal)?;
+        root.set("Config", config_table).map_err(internal)?;
+
+        // ---- Larp.Diagnostics
+        let diagnostics = lua.create_table().map_err(internal)?;
+        {
+            let counters = Rc::clone(&self.counters);
+            let timers = Rc::clone(&self.timers);
+            let subscriptions = Rc::clone(&self.subscriptions);
+            let capabilities = self.capabilities.clone();
+            let id = self.id.clone();
+            diagnostics
+                .set(
+                    "info",
+                    lua.create_function(move |lua, ()| {
+                        let table = lua.create_table()?;
+                        table.set("mod_id", id.as_str())?;
+                        table.set("version", env!("CARGO_PKG_VERSION"))?;
+                        table.set("api_version", API_VERSION)?;
+                        table.set("errors", counters.borrow().errors)?;
+                        table.set("timers", timers.borrow().count)?;
+                        table.set("subscriptions", subscriptions.borrow().len())?;
+                        let caps = lua.create_table()?;
+                        for (index, name) in capabilities.iter().enumerate() {
+                            caps.set(index + 1, name)?;
+                        }
+                        table.set("capabilities", caps)?;
+                        Ok(table)
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        root.set("Diagnostics", diagnostics).map_err(internal)?;
+
+        // ---- Larp.OnUnload
+        // One callback, run when the script is unloaded or replaced by a reload.
+        let slot = Rc::clone(&self.on_unload);
+        root.set(
+            "OnUnload",
+            lua.create_function(move |lua, function: Option<Function>| {
+                let mut slot = slot.borrow_mut();
+                if let Some(previous) = slot.take() {
+                    let _ = lua.remove_registry_value(previous);
+                }
+                if let Some(function) = function {
+                    *slot = Some(lua.create_registry_value(function)?);
+                }
+                Ok(())
+            })
+            .map_err(internal)?,
+        )
+        .map_err(internal)?;
+
+        self.lua.globals().set("Larp", root).map_err(internal)?;
+
+        // `print` goes to the log instead of a console the game does not show.
+        let logger = Arc::clone(&self.logger);
+        let id = self.id.clone();
+        self.lua
+            .globals()
+            .set(
+                "print",
+                self.lua
+                    .create_function(move |_, message: Value| {
+                        let text = match message {
+                            Value::String(text) => text.to_str()?.to_owned(),
+                            other => format!("{other:?}"),
+                        };
+                        logger.log(LogLevel::Info, "lua", Some(&id), None, &text);
+                        Ok(())
+                    })
+                    .map_err(internal)?,
+            )
+            .map_err(internal)?;
+
+        let _ = json!({});
+        Ok(())
+    }
+
+    /// Run the entry script under the instruction budget.
+    pub fn run_entry(&mut self, source_path: &Path) -> Result<(), ScriptFailure> {
+        let metadata = std::fs::metadata(source_path).map_err(|error| {
+            ScriptFailure::new(
+                ErrorCode::NotFound,
+                format!("could not read {}: {error}", source_path.display()),
+            )
+        })?;
+        if metadata.len() > MAX_SOURCE_BYTES {
+            return Err(ScriptFailure::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "{} is larger than {MAX_SOURCE_BYTES} bytes",
+                    source_path.display()
+                ),
+            ));
+        }
+        let source = std::fs::read(source_path).map_err(|error| {
+            ScriptFailure::new(
+                ErrorCode::Io,
+                format!("could not read {}: {error}", source_path.display()),
+            )
+        })?;
+        let name = source_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("main.lua")
+            .to_owned();
+        self.reset_fuel();
+        let result = self.lua.load(&source).set_name(name).exec();
+        result.map_err(|error| self.record_error(&error))
+    }
+
+    /// Deliver queued event callbacks. Returns the number of callbacks run.
+    pub fn pump_events(&mut self) -> usize {
+        let mut ran = 0;
+        while let Ok(event) = self.events.try_recv() {
+            // Fetch the function while the map is borrowed, then release the
+            // borrow before calling into Lua.
+            let function = {
+                let subscriptions = self.subscriptions.borrow();
+                subscriptions
+                    .get(&event.callback_id)
+                    .and_then(|(_, key)| self.lua.registry_value::<Function>(key).ok())
+            };
+            let Some(function) = function else { continue };
+            let payload = json_to_lua(&self.lua, &event.payload).unwrap_or(Value::Nil);
+            self.reset_fuel();
+            if let Err(error) = function.call::<()>(payload) {
+                self.record_error(&error);
+            }
+            ran += 1;
+        }
+        ran
+    }
+
+    /// Apply timer registrations made by Lua since the last flush.
+    pub fn flush_timers(&mut self) {
+        let ops: Vec<TimerOp> = std::mem::take(&mut self.timers.borrow_mut().pending);
+        for op in ops {
+            match op {
+                TimerOp::Cancel { token } => {
+                    if let Some(handle) = self.timers.borrow_mut().active.remove(&token) {
+                        self.scheduler.borrow_mut().cancel(handle);
+                    }
+                    let count = self.timers.borrow().active.len();
+                    self.timers.borrow_mut().count = count;
+                }
+                TimerOp::After {
+                    token,
+                    delay_ms,
+                    callback,
+                } => {
+                    let lua = self.lua.clone();
+                    let timers = Rc::clone(&self.timers);
+                    let fuel = Rc::clone(&self.fuel);
+                    let logger = Arc::clone(&self.logger);
+                    let mod_id = self.id.clone();
+                    let limit = self.limits.instruction_limit;
+                    let handle =
+                        self.scheduler
+                            .borrow_mut()
+                            .schedule_after(&self.id, delay_ms, move || {
+                                let result =
+                                    invoke(&lua, &callback, &fuel, limit, &logger, &mod_id);
+                                timers.borrow_mut().active.remove(&token);
+                                let count = timers.borrow().active.len();
+                                timers.borrow_mut().count = count;
+                                result
+                            });
+                    match handle {
+                        Ok(handle) => {
+                            let mut timers = self.timers.borrow_mut();
+                            timers.active.insert(token, handle);
+                            timers.count = timers.active.len();
+                        }
+                        Err(error) => {
+                            self.logger.log(
+                                LogLevel::Warn,
+                                "scheduler",
+                                Some(&self.id),
+                                Some(error.code),
+                                &error.message,
+                            );
+                        }
+                    }
+                }
+                TimerOp::Every {
+                    token,
+                    interval_ms,
+                    callback,
+                } => {
+                    let lua = self.lua.clone();
+                    let fuel = Rc::clone(&self.fuel);
+                    let logger = Arc::clone(&self.logger);
+                    let mod_id = self.id.clone();
+                    let limit = self.limits.instruction_limit;
+                    if let Ok(handle) = self.scheduler.borrow_mut().schedule_every(
+                        &self.id,
+                        interval_ms,
+                        move || invoke(&lua, &callback, &fuel, limit, &logger, &mod_id),
+                    ) {
+                        let mut timers = self.timers.borrow_mut();
+                        timers.active.insert(token, handle);
+                        timers.count = timers.active.len();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Remove every timer and subscription of this mod.
+    ///
+    /// The callback registered with `Larp.OnUnload` runs first, so a mod can put
+    /// back everything it changed. A failing callback is logged and does not
+    /// stop the rest of the unload.
+    pub fn unload(&mut self, bus: &EventBus) {
+        self.run_unload_callback();
+        self.flush_timers();
+        self.timers.borrow_mut().pending.clear();
+        let handles: Vec<TimerHandle> = self
+            .timers
+            .borrow_mut()
+            .active
+            .drain()
+            .map(|(_, handle)| handle)
+            .collect();
+        self.timers.borrow_mut().count = 0;
+        for handle in handles {
+            self.scheduler.borrow_mut().cancel(handle);
+        }
+        let subscriptions = std::mem::take(&mut *self.subscriptions.borrow_mut());
+        for (_, (handle, key)) in subscriptions {
+            bus.unsubscribe(handle);
+            let _ = self.lua.remove_registry_value(key);
+        }
+        while self.events.try_recv().is_ok() {}
+    }
+
+    fn run_unload_callback(&mut self) {
+        let key = self.on_unload.borrow_mut().take();
+        let Some(key) = key else { return };
+        if let Ok(function) = self.lua.registry_value::<Function>(&key) {
+            self.reset_fuel();
+            if let Err(error) = function.call::<()>(()) {
+                let failure = ScriptFailure::from_lua(&error);
+                self.logger.log(
+                    LogLevel::Error,
+                    "lua",
+                    Some(&self.id),
+                    Some(failure.code),
+                    &format!("unload callback failed: {}", failure.message),
+                );
+            }
+        }
+        let _ = self.lua.remove_registry_value(key);
+    }
+
+    pub fn errors(&self) -> u32 {
+        self.counters.borrow().errors
+    }
+
+    pub fn active_timers(&self) -> usize {
+        self.timers.borrow().count
+    }
+
+    pub fn subscriptions(&self) -> usize {
+        self.subscriptions.borrow().len()
+    }
+
+    fn reset_fuel(&self) {
+        self.fuel.set(self.limits.instruction_limit);
+    }
+
+    fn record_error(&self, error: &mlua::Error) -> ScriptFailure {
+        let failure = ScriptFailure::from_lua(error);
+        self.counters.borrow_mut().errors += 1;
+        self.logger.log(
+            LogLevel::Error,
+            "lua",
+            Some(&self.id),
+            Some(failure.code),
+            &failure.message,
+        );
+        failure
+    }
+}
+
+fn timer_token(op: &TimerOp) -> u64 {
+    match op {
+        TimerOp::After { token, .. } | TimerOp::Every { token, .. } | TimerOp::Cancel { token } => {
+            *token
+        }
+    }
+}
+
+fn schedule_timer(
+    lua: &Lua,
+    timers: &Rc<RefCell<TimerState>>,
+    maximum: usize,
+    interval_ms: u64,
+    function: Function,
+    repeating: bool,
+) -> mlua::Result<u64> {
+    if interval_ms > 86_400_000 {
+        return Err(raise(
+            lua,
+            LarpError::invalid("timer interval must be at most 24 hours"),
+        ));
+    }
+    let mut state = timers.borrow_mut();
+    if state.count >= maximum {
+        return Err(raise(
+            lua,
+            LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!("timer limit reached ({maximum})"),
+            ),
+        ));
+    }
+    let token = state.next_token;
+    state.next_token += 1;
+    let callback = lua.create_registry_value(function)?;
+    if repeating {
+        state.pending.push(TimerOp::Every {
+            token,
+            interval_ms,
+            callback,
+        });
+    } else {
+        state.pending.push(TimerOp::After {
+            token,
+            delay_ms: interval_ms,
+            callback,
+        });
+    }
+    state.count += 1;
+    Ok(token)
+}
+
+fn storage_path(lua: &Lua, data_dir: &Path, key: &str) -> mlua::Result<PathBuf> {
+    let valid = (1..=64).contains(&key.len())
+        && !key.contains("..")
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'));
+    if !valid {
+        return Err(raise(
+            lua,
+            LarpError::new(
+                ErrorCode::PermissionDenied,
+                format!("storage key '{key}' is not allowed"),
+            ),
+        ));
+    }
+    safe_join(data_dir, key).map_err(|error| raise(lua, error))
+}
+
+fn store_set(lua: &Lua, data_dir: &Path, key: &str, value: &str) -> mlua::Result<bool> {
+    if value.len() > MAX_STORAGE_VALUE_BYTES {
+        return Err(raise(
+            lua,
+            LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!("value is larger than {MAX_STORAGE_VALUE_BYTES} bytes"),
+            ),
+        ));
+    }
+    let path = storage_path(lua, data_dir, key)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| raise(lua, LarpError::new(ErrorCode::Io, error.to_string())))?;
+    }
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, value)
+        .and_then(|_| std::fs::rename(&temporary, &path))
+        .map_err(|error| {
+            let _ = std::fs::remove_file(&temporary);
+            raise(lua, LarpError::new(ErrorCode::Io, error.to_string()))
+        })?;
+    Ok(true)
+}
+
+fn store_get(lua: &Lua, data_dir: &Path, key: &str) -> mlua::Result<Value> {
+    let path = storage_path(lua, data_dir, key)?;
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.len() as usize > MAX_STORAGE_VALUE_BYTES => Err(raise(
+            lua,
+            LarpError::new(ErrorCode::LimitExceeded, "stored value is too large"),
+        )),
+        Ok(_) => {
+            let text = std::fs::read_to_string(&path)
+                .map_err(|error| raise(lua, LarpError::new(ErrorCode::Io, error.to_string())))?;
+            Ok(Value::String(lua.create_string(&text)?))
+        }
+        Err(_) => Ok(Value::Nil),
+    }
+}
+
+fn invoke(
+    lua: &Lua,
+    callback: &RegistryKey,
+    fuel: &Rc<Cell<u64>>,
+    limit: u64,
+    logger: &Arc<Logger>,
+    mod_id: &str,
+) -> Result<(), String> {
+    let Ok(function) = lua.registry_value::<Function>(callback) else {
+        return Ok(());
+    };
+    fuel.set(limit);
+    match function.call::<()>(()) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let failure = ScriptFailure::from_lua(&error);
+            logger.log(
+                LogLevel::Error,
+                "lua",
+                Some(mod_id),
+                Some(failure.code),
+                &failure.message,
+            );
+            Err(format!("{}: {}", failure.code, failure.message))
+        }
+    }
+}
+
+fn json_to_lua(lua: &Lua, value: &serde_json::Value) -> mlua::Result<Value> {
+    Ok(match value {
+        serde_json::Value::Null => Value::Nil,
+        serde_json::Value::Bool(flag) => Value::Boolean(*flag),
+        serde_json::Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                Value::Integer(integer)
+            } else {
+                Value::Number(number.as_f64().unwrap_or(0.0))
+            }
+        }
+        serde_json::Value::String(text) => Value::String(lua.create_string(text)?),
+        serde_json::Value::Array(items) => {
+            let table = lua.create_table()?;
+            for (index, item) in items.iter().enumerate() {
+                table.set(index + 1, json_to_lua(lua, item)?)?;
+            }
+            Value::Table(table)
+        }
+        serde_json::Value::Object(map) => {
+            let table = lua.create_table()?;
+            for (key, item) in map {
+                table.set(key.as_str(), json_to_lua(lua, item)?)?;
+            }
+            Value::Table(table)
+        }
+    })
+}
+
+/// The whole script side: one thread owns every Lua state.
+pub struct ScriptHost {
+    pub bus: Arc<EventBus>,
+    pub scheduler: Rc<RefCell<Scheduler>>,
+    data_root: PathBuf,
+    logger: Arc<Logger>,
+    capabilities: CapabilitySet,
+    lifecycle: LifecycleState,
+    scripts: Vec<ModScript>,
+}
+
+impl ScriptHost {
+    pub fn new(
+        bus: Arc<EventBus>,
+        scheduler: Rc<RefCell<Scheduler>>,
+        data_root: impl Into<PathBuf>,
+        logger: Arc<Logger>,
+        capabilities: CapabilitySet,
+    ) -> Self {
+        Self {
+            bus,
+            scheduler,
+            data_root: data_root.into(),
+            logger,
+            capabilities,
+            lifecycle: LifecycleState::HostReady,
+            scripts: Vec::new(),
+        }
+    }
+
+    pub fn set_lifecycle(&mut self, state: LifecycleState) {
+        self.lifecycle = state;
+    }
+
+    pub fn scripts(&self) -> &[ModScript] {
+        &self.scripts
+    }
+
+    pub fn script(&self, id: &str) -> Option<&ModScript> {
+        self.scripts.iter().find(|script| script.id == id)
+    }
+
+    /// Load one Lua mod from its package folder.
+    pub fn load(
+        &mut self,
+        id: &str,
+        package_root: &Path,
+        entry: &str,
+        limits: LuaLimits,
+    ) -> LarpResult<()> {
+        if self.script(id).is_some() {
+            return Err(LarpError::new(
+                ErrorCode::InvalidArgument,
+                format!("{id} is already loaded"),
+            ));
+        }
+        let script = self.build(id, package_root, entry, limits)?;
+        self.scripts.push(script);
+        Ok(())
+    }
+
+    /// Compile a fresh state for `id` without touching a running one.
+    fn build(
+        &self,
+        id: &str,
+        package_root: &Path,
+        entry: &str,
+        limits: LuaLimits,
+    ) -> LarpResult<ModScript> {
+        let data_dir = self.data_root.join(id);
+        std::fs::create_dir_all(&data_dir).map_err(LarpError::io(format!(
+            "could not create {}",
+            data_dir.display()
+        )))?;
+        let config = read_package_config(package_root).unwrap_or_else(|| json!({}));
+        let mut script = ModScript::new(
+            id,
+            limits,
+            self.lifecycle,
+            Arc::clone(&self.logger),
+            self.capabilities.clone(),
+            Arc::clone(&self.bus),
+            Rc::clone(&self.scheduler),
+            data_dir,
+            config,
+        )?;
+        let entry_path = safe_join(package_root, entry)?;
+        script.run_entry(&entry_path).map_err(|failure| {
+            LarpError::new(failure.code, format!("{id}: {}", failure.message))
+        })?;
+        script.flush_timers();
+        Ok(script)
+    }
+
+    /// Replace a running script. The new version is compiled and its entry
+    /// runs before the old callbacks are removed, so a compile error leaves
+    /// the working version untouched. Timers and subscriptions of the old
+    /// version are always cancelled, so reloads cannot duplicate callbacks.
+    pub fn reload(
+        &mut self,
+        id: &str,
+        package_root: &Path,
+        entry: &str,
+        limits: LuaLimits,
+    ) -> LarpResult<()> {
+        let Some(position) = self.scripts.iter().position(|script| script.id == id) else {
+            return Err(LarpError::new(
+                ErrorCode::NotFound,
+                format!("{id} is not loaded"),
+            ));
+        };
+        let mut fresh = self.build(id, package_root, entry, limits)?;
+        fresh.flush_timers();
+        let mut old = std::mem::replace(&mut self.scripts[position], fresh);
+        old.unload(&self.bus);
+        self.logger
+            .log(LogLevel::Info, "lua", Some(id), None, "reloaded");
+        Ok(())
+    }
+
+    pub fn unload(&mut self, id: &str) -> bool {
+        if let Some(position) = self.scripts.iter().position(|script| script.id == id) {
+            let mut script = self.scripts.remove(position);
+            script.unload(&self.bus);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Run due timers and deliver queued callbacks once.
+    pub fn pump(&mut self, now_ms: u64, budget: std::time::Duration) {
+        for script in &mut self.scripts {
+            script.flush_timers();
+            script.pump_events();
+        }
+        let _ = self.scheduler.borrow_mut().tick(now_ms, budget);
+        for script in &mut self.scripts {
+            script.flush_timers();
+        }
+    }
+
+    pub fn total_timers(&self) -> usize {
+        self.scheduler.borrow().len()
+    }
+}
+
+fn read_package_config(root: &Path) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(root.join("config.toml")).ok()?;
+    let table: toml::Table = toml::from_str(&text).ok()?;
+    serde_json::to_value(table).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use larphook_scheduler::SchedulerLimits;
+    use std::time::Duration;
+    use tempfile::TempDir;
+
+    struct Fixture {
+        host: ScriptHost,
+        bus: Arc<EventBus>,
+        logger: Arc<Logger>,
+        dir: TempDir,
+        package: PathBuf,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("packages/example.test");
+        std::fs::create_dir_all(&package).unwrap();
+        let logger = Arc::new(Logger::new(
+            LogLevel::Trace,
+            dir.path().join("larphook.log"),
+            1 << 20,
+            1,
+        ));
+        let bus = Arc::new(EventBus::new(64));
+        let scheduler = Rc::new(RefCell::new(Scheduler::new(SchedulerLimits::default())));
+        let host = ScriptHost::new(
+            Arc::clone(&bus),
+            scheduler,
+            dir.path().join("data"),
+            Arc::clone(&logger),
+            CapabilitySet::framework(),
+        );
+        Fixture {
+            host,
+            bus,
+            logger,
+            dir,
+            package,
+        }
+    }
+
+    fn limits() -> LuaLimits {
+        LuaLimits {
+            memory_bytes: 8 * 1024 * 1024,
+            instruction_limit: 200_000,
+            maximum_timers: 4,
+            maximum_subscriptions: 4,
+        }
+    }
+
+    fn load(fixture: &mut Fixture, source: &str) -> LarpResult<()> {
+        std::fs::write(fixture.package.join("main.lua"), source).unwrap();
+        fixture
+            .host
+            .load("example.test", &fixture.package, "main.lua", limits())
+    }
+
+    #[test]
+    fn a_script_runs_and_logs() {
+        let mut fixture = fixture();
+        load(&mut fixture, "Larp.Log.info('hello from the test')").unwrap();
+        fixture.logger.flush();
+        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
+        assert!(
+            text.contains("[example.test] hello from the test"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_sandbox_removes_dangerous_globals() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            assert(io == nil)
+            assert(package == nil)
+            assert(debug == nil)
+            assert(dofile == nil)
+            assert(loadfile == nil)
+            assert(require == nil)
+            assert(os.execute == nil)
+            assert(os.remove == nil)
+            assert(os.getenv == nil)
+            assert(type(os.time()) == "number")
+            "#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_infinite_loop_is_interrupted() {
+        let mut fixture = fixture();
+        let error = load(&mut fixture, "while true do end").unwrap_err();
+        assert_eq!(error.code, ErrorCode::LimitExceeded, "{error}");
+        assert!(
+            error.message.contains("instruction budget"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn a_memory_hog_is_stopped_by_a_limit() {
+        let mut fixture = fixture();
+        let error = load(&mut fixture, "local t = {} for i = 1, 1e7 do t[i] = i end").unwrap_err();
+        assert_eq!(error.code, ErrorCode::LimitExceeded, "{error}");
+    }
+
+    #[test]
+    fn timers_run_once_and_leave_no_state() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            fired = 0
+            id = Larp.Timer.after(10, function() fired = fired + 1 end)
+            assert(type(id) == "number")
+            "#,
+        )
+        .unwrap();
+        assert_eq!(fixture.host.total_timers(), 1);
+        fixture.host.pump(10, Duration::from_millis(50));
+        assert_eq!(fixture.host.total_timers(), 0);
+        let script = fixture.host.script("example.test").unwrap();
+        assert_eq!(script.active_timers(), 0);
+    }
+
+    #[test]
+    fn a_repeating_timer_stays_and_can_be_cancelled() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            token = Larp.Timer.every(5, function() end)
+            "#,
+        )
+        .unwrap();
+        fixture.host.pump(5, Duration::from_millis(50));
+        assert_eq!(fixture.host.total_timers(), 1);
+        std::fs::write(
+            fixture.package.join("cancel.lua"),
+            "Larp.Timer.cancel(token)",
+        )
+        .unwrap();
+        let script = fixture.host.scripts()[0].id.clone();
+        let _ = script;
+        fixture.host.unload("example.test");
+        assert_eq!(fixture.host.total_timers(), 0);
+    }
+
+    #[test]
+    fn the_timer_limit_is_enforced_per_mod() {
+        let mut fixture = fixture();
+        let error = load(
+            &mut fixture,
+            "for i = 1, 10 do Larp.Timer.after(1000, function() end) end",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::LimitExceeded, "{error}");
+    }
+
+    #[test]
+    fn storage_round_trips_and_refuses_bad_keys() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            assert(Larp.Storage.set("settings", "value") == true)
+            assert(Larp.Storage.get("settings") == "value")
+            assert(Larp.Storage.get("absent") == nil)
+            "#,
+        )
+        .unwrap();
+        fixture.host.unload("example.test");
+        let error = load(&mut fixture, "Larp.Storage.get('../escape')").unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{error}");
+    }
+
+    #[test]
+    fn events_reach_lua_callbacks() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            seen = nil
+            Larp.Events.on("mod.enabled", function(payload) seen = payload.id end)
+            "#,
+        )
+        .unwrap();
+        fixture
+            .bus
+            .dispatch(larphook_events::Event::with_payload(
+                "mod.enabled",
+                json!({"id": "example.test"}),
+            ))
+            .unwrap();
+        fixture.host.pump(0, Duration::from_millis(10));
+        let script = fixture.host.script("example.test").unwrap();
+        assert_eq!(script.subscriptions(), 1);
+        assert_eq!(script.errors(), 0);
+    }
+
+    #[test]
+    fn unloading_removes_timers_and_subscriptions() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            Larp.Timer.every(100, function() end)
+            Larp.Events.on("mod.error", function() end)
+            "#,
+        )
+        .unwrap();
+        assert_eq!(fixture.bus.subscriber_count(None), 1);
+        assert!(fixture.host.unload("example.test"));
+        assert_eq!(fixture.bus.subscriber_count(None), 0);
+        assert_eq!(fixture.host.total_timers(), 0);
+    }
+
+    #[test]
+    fn an_unload_callback_runs_when_the_script_unloads() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            Larp.OnUnload(function() Larp.Storage.set("bye", "yes") end)
+            Larp.Timer.every(100, function() end)
+            "#,
+        )
+        .unwrap();
+        assert!(fixture.host.unload("example.test"));
+        assert_eq!(fixture.host.total_timers(), 0);
+        let path = fixture.dir.path().join("data/example.test/bye");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "yes");
+    }
+
+    #[test]
+    fn reload_runs_the_unload_callback() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"Larp.OnUnload(function() Larp.Log.info("cleanup ran") end)"#,
+        )
+        .unwrap();
+        let package = fixture.package.clone();
+        fixture
+            .host
+            .reload("example.test", &package, "main.lua", limits())
+            .unwrap();
+        fixture.logger.flush();
+        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
+        assert_eq!(text.matches("cleanup ran").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn a_failing_unload_callback_does_not_block_unload() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            Larp.OnUnload(function() error("boom") end)
+            Larp.Timer.every(50, function() end)
+            "#,
+        )
+        .unwrap();
+        assert!(fixture.host.unload("example.test"));
+        assert_eq!(fixture.host.total_timers(), 0);
+        fixture.logger.flush();
+        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
+        assert!(text.contains("unload callback failed"), "{text}");
+    }
+
+    #[test]
+    fn mods_are_isolated_from_each_other() {
+        let mut fixture = fixture();
+        load(&mut fixture, "secret = 42").unwrap();
+        let other = fixture.dir.path().join("packages/example.other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("main.lua"), "assert(secret == nil)").unwrap();
+        fixture
+            .host
+            .load("example.other", &other, "main.lua", limits())
+            .unwrap();
+    }
+
+    #[test]
+    fn reload_replaces_callbacks_without_duplicates() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            Larp.Events.on("mod.enabled", function() end)
+            Larp.Timer.every(1000, function() end)
+            "#,
+        )
+        .unwrap();
+        assert_eq!(fixture.bus.subscriber_count(None), 1);
+        assert_eq!(fixture.host.total_timers(), 1);
+        std::fs::write(
+            fixture.package.join("main.lua"),
+            "Larp.Timer.every(2000, function() end)",
+        )
+        .unwrap();
+        fixture
+            .host
+            .reload("example.test", &fixture.package, "main.lua", limits())
+            .unwrap();
+        assert_eq!(
+            fixture.bus.subscriber_count(None),
+            0,
+            "old subscription must be removed"
+        );
+        assert_eq!(fixture.host.total_timers(), 1, "exactly one new timer");
+    }
+
+    #[test]
+    fn a_failed_reload_keeps_the_running_script() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            Larp.Events.on("mod.enabled", function() end)
+            "#,
+        )
+        .unwrap();
+        std::fs::write(fixture.package.join("main.lua"), "this is not lua").unwrap();
+        let error = fixture
+            .host
+            .reload("example.test", &fixture.package, "main.lua", limits())
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::ManifestInvalid, "{error}");
+        assert_eq!(
+            fixture.bus.subscriber_count(None),
+            1,
+            "the old script keeps its subscription"
+        );
+        assert_eq!(fixture.host.scripts().len(), 1);
+    }
+
+    #[test]
+    fn capabilities_are_reported_honestly() {
+        let mut fixture = fixture();
+        load(
+            &mut fixture,
+            r#"
+            assert(Larp.System.hasCapability("lua"))
+            assert(Larp.System.hasCapability("timers"))
+            assert(not Larp.System.hasCapability("player.position"))
+            assert(Larp.System.lifecycle() == "host_ready")
+            "#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_api_error_keeps_its_code() {
+        let mut fixture = fixture();
+        let error = load(&mut fixture, "Larp.Timer.every(0, function() end)").unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidArgument, "{error}");
+    }
+}

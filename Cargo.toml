@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/larphook-core",
+    "crates/larphook-events",
+    "crates/larphook-scheduler",
+    "crates/larphook-packages",
+    "crates/larphook-host",
+    "crates/larphook-lua",
+    "crates/larphook-diagnostics",
+    "crates/larphook-runtime",
+    "crates/larphook-win",
+    "crates/larphook-dll",
+    "crates/larphook-cli",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+rust-version = "1.85"
+
+[workspace.dependencies]
+larphook-core = { path = "crates/larphook-core" }
+larphook-events = { path = "crates/larphook-events" }
+larphook-scheduler = { path = "crates/larphook-scheduler" }
+larphook-packages = { path = "crates/larphook-packages" }
+larphook-host = { path = "crates/larphook-host" }
+larphook-lua = { path = "crates/larphook-lua" }
+larphook-diagnostics = { path = "crates/larphook-diagnostics" }
+larphook-runtime = { path = "crates/larphook-runtime" }
+larphook-win = { path = "crates/larphook-win" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+semver = { version = "1", features = ["serde"] }
+thiserror = "2"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+mlua = { version = "0.10", features = ["lua54", "vendored"] }
+clap = { version = "4", features = ["derive"] }
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

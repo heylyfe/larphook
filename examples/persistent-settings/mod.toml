@@ -1,0 +1,19 @@
+schema_version = 1
+
+[mod]
+id = "example.persistent-settings"
+name = "Persistent Settings"
+version = "1.0.0"
+author = "LarpHook"
+description = "Saves and restores a setting across restarts"
+type = "lua"
+entry = "main.lua"
+
+[compatibility]
+larphook = ">=0.2.0, <1.0.0"
+
+[permissions]
+storage = true
+input = false
+ui = false
+network = false

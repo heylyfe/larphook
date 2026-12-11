@@ -1,0 +1,25 @@
+# Compatibility manifest for the verified upstream release.
+# A different executable hash keeps every game capability disabled.
+schema_version = 1
+
+[build]
+release = "v1.3.1-amd-rc.4"
+architecture = "x86_64"
+adapter_version = "0.2.0"
+
+[capabilities]
+logging = true
+timers = true
+events = true
+storage = true
+config = true
+lua = true
+diagnostics = true
+packages = true
+frame_metrics = false
+"input.keyboard" = false
+"ui.overlay" = false
+"player.position" = false
+"camera.control" = false
+"vehicle.management" = false
+"world.entities" = false

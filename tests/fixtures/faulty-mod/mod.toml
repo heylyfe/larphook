@@ -1,0 +1,19 @@
+schema_version = 1
+
+[mod]
+id = "test.faulty"
+name = "Faulty test mod"
+version = "1.0.0"
+author = "LarpHook tests"
+description = "Deliberately bad: used to prove the limits work. Never ship enabled"
+type = "lua"
+entry = "main.lua"
+
+[compatibility]
+larphook = ">=0.2.0, <1.0.0"
+
+[permissions]
+storage = false
+input = false
+ui = false
+network = false

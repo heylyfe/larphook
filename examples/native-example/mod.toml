@@ -1,0 +1,19 @@
+schema_version = 1
+
+[mod]
+id = "native.example"
+name = "Native Example"
+version = "1.0.0"
+author = "LarpHook"
+description = "Minimal native package using the C ABI"
+type = "native"
+entry = "larphook_native_example.dll"
+
+[compatibility]
+larphook = ">=0.2.0, <1.0.0"
+
+[permissions]
+storage = false
+input = false
+ui = false
+network = false
