@@ -16,6 +16,8 @@ pub mod names {
     pub const DIAGNOSTICS: &str = "diagnostics";
     pub const PACKAGES: &str = "packages";
     pub const ASSETS: &str = "assets";
+    pub const AUDIO: &str = "audio";
+    pub const UI_PROMPTS: &str = "ui.prompts";
     pub const FRAME_METRICS: &str = "frame_metrics";
     pub const INPUT_KEYBOARD: &str = "input.keyboard";
     pub const UI_OVERLAY: &str = "ui.overlay";
@@ -36,6 +38,8 @@ pub const FRAMEWORK_CAPABILITIES: &[&str] = &[
     names::DIAGNOSTICS,
     names::PACKAGES,
     names::ASSETS,
+    names::AUDIO,
+    names::UI_PROMPTS,
 ];
 
 /// Capabilities that need a verified host integration point.
@@ -78,6 +82,11 @@ impl CapabilitySet {
         self.entries.contains(name)
     }
 
+    /// Remove a capability. Used by tests that check a refused call.
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.entries.remove(name)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(String::as_str)
     }
@@ -107,6 +116,21 @@ mod tests {
         for name in GAME_CAPABILITIES {
             assert!(!set.has(name), "{name} must not be claimed");
         }
+    }
+
+    #[test]
+    fn audio_and_prompts_are_framework_capabilities() {
+        let set = CapabilitySet::framework();
+        assert!(set.has(names::AUDIO));
+        assert!(set.has(names::UI_PROMPTS));
+    }
+
+    #[test]
+    fn a_capability_can_be_removed() {
+        let mut set = CapabilitySet::framework();
+        assert!(set.remove(names::AUDIO));
+        assert!(!set.has(names::AUDIO));
+        assert!(!set.remove(names::AUDIO));
     }
 
     #[test]
