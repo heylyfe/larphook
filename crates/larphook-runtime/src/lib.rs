@@ -20,7 +20,9 @@ use larphook_core::paths::{Layout, safe_join};
 use larphook_diagnostics::{SessionRecord, SessionTracker};
 use larphook_events::{Event, EventBus, names};
 #[cfg_attr(windows, allow(unused_imports))]
-use larphook_host::{DetachedHost, GameHost, NativePlugin, NativePluginLoader, UnsupportedLoader};
+use larphook_host::{
+    DetachedHost, GameHost, HostBuild, NativePlugin, NativePluginLoader, UnsupportedLoader,
+};
 use larphook_lua::{LuaLimits, ScriptHost};
 use larphook_packages::{Candidate, ModManifest, ModType, Rejection, resolve};
 use larphook_scheduler::{Scheduler, SchedulerLimits};
@@ -872,7 +874,9 @@ pub fn start_from_dll(dll: &Path) {
     let Ok(layout) = Layout::from_dll(dll) else {
         return;
     };
-    let build = host_build_info(&layout);
+    // No game adapter supplies a release yet, so the build stays `unknown`.
+    // See `docs/GAME_SUPPORT_CHECKLIST.md`.
+    let build = host_build_info(&layout, &HostBuild::default());
     let host = Arc::new(DetachedHost::new(build));
     match Runtime::start(layout.clone(), host, StartOptions::default()) {
         Ok(Startup::Disabled) => {}
@@ -900,7 +904,7 @@ pub fn start_from_dll(dll: &Path) {
     }
 }
 
-fn host_build_info(layout: &Layout) -> BuildInfo {
+fn host_build_info(layout: &Layout, host: &HostBuild) -> BuildInfo {
     let exe = layout.root().join("bin").join("larp.exe");
     let (hash, size) = match larphook_core::buildinfo::sha256_file(&exe) {
         Ok(hash) => {
@@ -909,9 +913,17 @@ fn host_build_info(layout: &Layout) -> BuildInfo {
         }
         Err(_) => (String::new(), 0),
     };
+    let release = match host.release.trim() {
+        "" => "unknown".to_owned(),
+        release => release.to_owned(),
+    };
+    let architecture = match host.architecture.trim() {
+        "" => std::env::consts::ARCH.to_owned(),
+        architecture => architecture.to_owned(),
+    };
     BuildInfo {
-        release: "unknown".to_owned(),
-        architecture: std::env::consts::ARCH.to_owned(),
+        release,
+        architecture,
         executable_sha256: hash,
         executable_size: size,
         larphook_version: VERSION.to_owned(),
@@ -943,6 +955,39 @@ mod tests {
         host.transition(LifecycleState::Initialising).unwrap();
         host.transition(LifecycleState::HostReady).unwrap();
         host
+    }
+
+    fn manifest_for(release: &str, architecture: &str) -> CompatibilityManifest {
+        CompatibilityManifest::parse(&format!(
+            "schema_version = 1\n[build]\nrelease = \"{release}\"\narchitecture = \"{architecture}\"\nadapter_version = \"{VERSION}\"\n[capabilities]\nlua = true\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn host_build_info_uses_the_release_the_host_supplies() {
+        let dir = tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        let build = host_build_info(&layout, &HostBuild::new("v1.3.1-amd-rc.4", "x86_64"));
+        assert_eq!(build.release, "v1.3.1-amd-rc.4");
+        assert_eq!(build.architecture, "x86_64");
+        let report = manifest_for("v1.3.1-amd-rc.4", "x86_64").check(&build);
+        assert_eq!(report.status, CompatibilityStatus::Verified);
+        assert!(report.capabilities.has("lua"));
+    }
+
+    #[test]
+    fn host_build_info_reports_unknown_when_the_host_supplies_nothing() {
+        let dir = tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        let build = host_build_info(&layout, &HostBuild::default());
+        assert_eq!(build.release, "unknown");
+        assert_eq!(build.architecture, std::env::consts::ARCH);
+        let report = manifest_for("v1.3.1-amd-rc.4", std::env::consts::ARCH).check(&build);
+        assert_eq!(report.status, CompatibilityStatus::Incompatible);
+        for name in larphook_core::capabilities::GAME_CAPABILITIES {
+            assert!(!report.capabilities.has(name), "{name} must stay off");
+        }
     }
 
     fn layout_with_mod(dir: &tempfile::TempDir, id: &str, main: &str) -> Layout {

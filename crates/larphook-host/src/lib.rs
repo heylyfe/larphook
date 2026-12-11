@@ -86,21 +86,57 @@ impl Default for LifecycleGuard {
     }
 }
 
+/// What a host adapter knows about the game build. An empty field means the
+/// adapter does not know it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostBuild {
+    pub release: String,
+    pub architecture: String,
+}
+
+impl HostBuild {
+    pub fn new(release: impl Into<String>, architecture: impl Into<String>) -> Self {
+        Self {
+            release: release.into(),
+            architecture: architecture.into(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.release.trim().is_empty() && self.architecture.trim().is_empty()
+    }
+}
+
 /// Fails every game operation, because no verified integration point exists.
 pub struct DetachedHost {
     build: BuildInfo,
+    capabilities: CapabilitySet,
     lifecycle: Mutex<LifecycleGuard>,
 }
 
 impl DetachedHost {
+    /// A host that claims framework capabilities only.
     pub fn new(build: BuildInfo) -> Self {
+        Self::with_capabilities(build, CapabilitySet::framework())
+    }
+
+    /// A host that claims the capabilities it really provides. A compatibility
+    /// manifest still has to list each one, so this alone turns nothing on.
+    pub fn with_capabilities(build: BuildInfo, capabilities: CapabilitySet) -> Self {
         let mut lifecycle = LifecycleGuard::new();
         let _ = lifecycle.transition(LifecycleState::Initialising);
         let _ = lifecycle.transition(LifecycleState::HostReady);
         Self {
             build,
+            capabilities,
             lifecycle: Mutex::new(lifecycle),
         }
+    }
+
+    /// Add one capability the host really provides.
+    pub fn with_capability(mut self, name: &str) -> Self {
+        self.capabilities.insert(name);
+        self
     }
 }
 
@@ -110,7 +146,7 @@ impl GameHost for DetachedHost {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        self.build.capabilities.clone()
+        self.capabilities.clone()
     }
 
     fn lifecycle_state(&self) -> LifecycleState {
@@ -454,5 +490,21 @@ mod tests {
             assert_eq!(error.code, ErrorCode::Unsupported);
         }
         assert!(!host.capabilities().has("player.position"));
+    }
+
+    #[test]
+    fn detached_host_passes_through_the_capabilities_it_claims() {
+        let host = DetachedHost::new(mock().build_info())
+            .with_capability(larphook_core::capabilities::names::UI_OVERLAY);
+        assert!(host.capabilities().has("ui.overlay"));
+        assert!(host.capabilities().has("lua"));
+    }
+
+    #[test]
+    fn detached_host_claims_no_game_capability_by_default() {
+        let host = DetachedHost::new(mock().build_info());
+        for name in larphook_core::capabilities::GAME_CAPABILITIES {
+            assert!(!host.capabilities().has(name), "{name} must stay off");
+        }
     }
 }
