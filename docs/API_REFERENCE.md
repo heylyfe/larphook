@@ -85,6 +85,57 @@ Larp.Log.info("model bytes " .. #bytes)
 
 Reading a file does not draw it. There is no model, mesh or render API yet.
 
+### `Larp.Audio`
+
+```lua
+local handle, why = Larp.Audio.play("sounds/click.ogg", { volume = 0.8, looping = false })
+Larp.Audio.stop(handle)
+Larp.Audio.setMasterVolume(0.5)
+Larp.Audio.masterVolume()
+```
+
+`play` returns a handle, or `nil, "CODE: reason"`. `volume` is 0.0..=1.0
+(default 1.0) and `looping` is a boolean (default false). `stop` returns `true`
+or `nil, reason`; a handle the mod does not own gives `INVALID_HANDLE`.
+`setMasterVolume` takes 0.0..=1.0; `masterVolume` returns the current value.
+
+Needs `audio = true` in `mod.toml` (default off) and the `audio` capability.
+Without either, the call returns `nil, "PERMISSION_DENIED: ..."` or
+`nil, "UNSUPPORTED: ..."` and nothing is played. Names go through the same
+safe package resolution as `Larp.Assets`: relative, no `..`, no drive letters,
+no backslashes. A missing file gives `NOT_FOUND`.
+
+**No sound comes out yet.** The game exposes no audio hook, so the only backend
+is a null backend that records calls. Real playback needs a game host that
+implements `larphook_host::AudioHost`. Unloading a mod stops the sounds it
+started.
+
+### `Larp.UI`
+
+```lua
+local id, why = Larp.UI.prompt({
+    label = "Open door",
+    distance = 2.5,
+    on_activate = function() Larp.Log.info("opened") end,
+})
+local list = Larp.UI.prompts()   -- { { id = , label = , distance = }, ... }
+Larp.UI.removePrompt(id)
+```
+
+`prompt` registers a prompt and returns its id, or `nil, "CODE: reason"`.
+`label` is 1..=80 characters, `distance` is 0..=50 metres, `on_activate` is a
+function. `prompts` lists only the caller's prompts. `removePrompt` returns
+`true` or `nil, reason`; an unknown id gives `INVALID_HANDLE`. Unloading the mod
+removes every prompt it registered.
+
+Needs `"ui.prompts" = true` in `mod.toml` (default off) and the `ui.prompts`
+capability. The callback runs on the script thread with the normal instruction
+budget when the host reports an activation.
+
+**Nothing is drawn yet.** The game exposes no draw hook, so the only backend is
+a null backend that records prompts. An on-screen prompt needs a game host that
+implements `larphook_host::UiHost`.
+
 ### `Larp.Config`
 
 Read-only snapshot of the mod's own optional `config.toml`, as nested tables.
@@ -94,13 +145,15 @@ the mod, so the new values arrive with the next load.
 ### `Larp.Diagnostics.info()`
 
 `mod_id`, `version`, `api_version`, `errors`, `timers`, `subscriptions`,
-`capabilities` (array).
+`sounds`, `prompts`, `capabilities` (array).
 
 ### Not implemented (blocked or future)
 
-`Larp.Input`, `Larp.UI`, `Larp.Player`, `Larp.World`, `Larp.Entity`,
-`Larp.Vehicle`, `Larp.Camera`, `Larp.Weather`, `Larp.Time`, `Larp.Audio`.
+`Larp.Input`, `Larp.Player`, `Larp.World`, `Larp.Entity`, `Larp.Vehicle`,
+`Larp.Camera`, `Larp.Weather`, `Larp.Time`.
 They are absent, not stubs. Test with `hasCapability` before assuming anything.
+`Larp.UI` draws nothing and `Larp.Audio` plays nothing until the game exposes
+those hooks; both refuse a call when their permission or capability is off.
 
 ### Error codes
 
