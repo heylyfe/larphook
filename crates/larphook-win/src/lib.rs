@@ -9,6 +9,8 @@
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
+use std::os::windows::ffi::OsStrExt;
+
 const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x2;
 const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x4;
 
@@ -127,4 +129,172 @@ unsafe fn module_file(module: *mut c_void) -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])))
+}
+
+// ---- Version resource
+
+#[link(name = "version")]
+unsafe extern "system" {
+    fn GetFileVersionInfoSizeW(file: *const u16, handle: *mut u32) -> u32;
+    fn GetFileVersionInfoW(file: *const u16, handle: u32, length: u32, data: *mut c_void) -> i32;
+    fn VerQueryValueW(
+        data: *const c_void,
+        sub_block: *const u16,
+        buffer: *mut *mut c_void,
+        length: *mut u32,
+    ) -> i32;
+}
+
+/// The version strings a file's version resource holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileVersions {
+    pub file: Option<String>,
+    pub product: Option<String>,
+}
+
+/// Read the version resource of `path`.
+///
+/// `None` when the file is missing, has no version resource, or is not a
+/// Windows executable. This never panics: every Win32 call is checked.
+pub fn file_versions(path: &Path) -> Option<FileVersions> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut handle = 0u32;
+    // SAFETY: `wide` is NUL-terminated UTF-16 and `handle` is a valid out pointer.
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle) };
+    if size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; size as usize];
+    // SAFETY: the buffer holds `size` bytes, the size the first call reported.
+    if unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, buffer.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let data = buffer.as_ptr().cast::<c_void>();
+    let file = string_value(data, "FileVersion");
+    let product = string_value(data, "ProductVersion");
+    if file.is_none() && product.is_none() {
+        return None;
+    }
+    Some(FileVersions { file, product })
+}
+
+/// The version string a build carries: the file version, else the product
+/// version. Trailing junk such as ` (WinBuild.160101.0800)` is removed.
+pub fn release_string(path: &Path) -> Option<String> {
+    let versions = file_versions(path)?;
+    versions.file.or(versions.product)
+}
+
+fn string_value(data: *const c_void, key: &str) -> Option<String> {
+    let translation: Vec<u16> = "\\VarFileInfo\\Translation"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut pointer: *mut c_void = std::ptr::null_mut();
+    let mut length = 0u32;
+    // SAFETY: `data` is the buffer from GetFileVersionInfoW.
+    let (language, code_page) = unsafe {
+        if VerQueryValueW(data, translation.as_ptr(), &mut pointer, &mut length) == 0
+            || pointer.is_null()
+            || length < 4
+        {
+            (0x0409u16, 0x04b0u16)
+        } else {
+            // SAFETY: the value holds two UTF-16 words, language then code page.
+            let words = std::slice::from_raw_parts(pointer.cast::<u16>(), 2);
+            (words[0], words[1])
+        }
+    };
+    let block = format!("\\StringFileInfo\\{language:04x}{code_page:04x}\\{key}");
+    let block: Vec<u16> = block.encode_utf16().chain(Some(0)).collect();
+    let mut pointer: *mut c_void = std::ptr::null_mut();
+    let mut length = 0u32;
+    // SAFETY: `data` is the buffer from GetFileVersionInfoW.
+    if unsafe { VerQueryValueW(data, block.as_ptr(), &mut pointer, &mut length) } == 0
+        || pointer.is_null()
+        || length == 0
+    {
+        return None;
+    }
+    // `length` counts UTF-16 units, including the terminator.
+    // SAFETY: the value is `length` UTF-16 units in the version buffer.
+    let units = unsafe { std::slice::from_raw_parts(pointer.cast::<u16>(), length as usize) };
+    clean_version(&String::from_utf16_lossy(units))
+}
+
+/// Trim what Windows adds after the version, e.g. ` (WinBuild.160101.0800)`.
+fn clean_version(text: &str) -> Option<String> {
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    let cut = text
+        .find(|c: char| c.is_whitespace() || c == '(')
+        .unwrap_or(text.len());
+    let text = text[..cut].trim_end_matches(['.', ',', ':', ';', ' ', '\0']);
+    if text.is_empty() {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn a_system_executable_reports_its_version() {
+        let path = Path::new("C:\\Windows\\System32\\notepad.exe");
+        if !path.is_file() {
+            return;
+        }
+        let versions = file_versions(path).expect("notepad has a version resource");
+        let release = release_string(path).expect("a release string");
+        assert!(!release.is_empty());
+        assert!(!release.contains(' '), "{release}");
+        assert!(!release.contains('\0'), "{release}");
+        if let Some(file) = &versions.file {
+            assert_eq!(release, *file);
+        }
+        println!(
+            "notepad file version {:?}, product version {:?}, release {release}",
+            versions.file, versions.product
+        );
+    }
+
+    #[test]
+    fn a_file_without_a_version_resource_gives_none() {
+        let (_dir, path) = temp_file("plain.exe", b"not a real executable");
+        assert_eq!(file_versions(&path), None);
+        assert_eq!(release_string(&path), None);
+    }
+
+    #[test]
+    fn a_missing_file_gives_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.exe");
+        assert_eq!(file_versions(&path), None);
+        assert_eq!(release_string(&path), None);
+    }
+
+    #[test]
+    fn a_file_that_is_not_an_executable_gives_none() {
+        let (_dir, path) = temp_file("notes.txt", b"hello from a text file\n");
+        assert_eq!(file_versions(&path), None);
+        assert_eq!(release_string(&path), None);
+    }
+
+    #[test]
+    fn junk_after_the_version_is_removed() {
+        assert_eq!(
+            clean_version("10.0.26100.9949 (WinBuild.160101.0800)\0").as_deref(),
+            Some("10.0.26100.9949")
+        );
+        assert_eq!(clean_version("  \0\0").as_deref(), None);
+        assert_eq!(clean_version("1.2.3.4\0").as_deref(), Some("1.2.3.4"));
+    }
 }
