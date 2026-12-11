@@ -874,9 +874,7 @@ pub fn start_from_dll(dll: &Path) {
     let Ok(layout) = Layout::from_dll(dll) else {
         return;
     };
-    // No game adapter supplies a release yet, so the build stays `unknown`.
-    // See `docs/GAME_SUPPORT_CHECKLIST.md`.
-    let build = host_build_info(&layout, &HostBuild::default());
+    let build = host_build_info(&layout, &host_build(&layout));
     let host = Arc::new(DetachedHost::new(build));
     match Runtime::start(layout.clone(), host, StartOptions::default()) {
         Ok(Startup::Disabled) => {}
@@ -902,6 +900,22 @@ pub fn start_from_dll(dll: &Path) {
             }
         }
     }
+}
+
+/// What the game executable says about itself. The version resource holds the
+/// release; an install without one keeps `unknown`.
+#[cfg(windows)]
+fn host_build(layout: &Layout) -> HostBuild {
+    let exe = layout.root().join("bin").join("larp.exe");
+    match larphook_win::release_string(&exe) {
+        Some(release) => HostBuild::new(release, String::new()),
+        None => HostBuild::default(),
+    }
+}
+
+#[cfg(not(windows))]
+fn host_build(_layout: &Layout) -> HostBuild {
+    HostBuild::default()
 }
 
 fn host_build_info(layout: &Layout, host: &HostBuild) -> BuildInfo {
@@ -974,6 +988,33 @@ mod tests {
         let report = manifest_for("v1.3.1-amd-rc.4", "x86_64").check(&build);
         assert_eq!(report.status, CompatibilityStatus::Verified);
         assert!(report.capabilities.has("lua"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn host_build_reads_the_release_from_the_executable() {
+        let source = std::path::Path::new("C:\\Windows\\System32\\notepad.exe");
+        if !source.is_file() {
+            return;
+        }
+        let dir = tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        std::fs::create_dir_all(layout.root().join("bin")).unwrap();
+        std::fs::copy(source, layout.root().join("bin").join("larp.exe")).unwrap();
+        let host = host_build(&layout);
+        assert!(!host.is_empty(), "the copy has a version resource");
+        let build = host_build_info(&layout, &host);
+        assert_ne!(build.release, "unknown");
+        assert!(!build.executable_sha256.is_empty());
+        println!("host_build release {}", build.release);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn host_build_stays_unknown_without_an_executable() {
+        let dir = tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        assert!(host_build(&layout).is_empty());
     }
 
     #[test]

@@ -10,5 +10,8 @@ description = "LarpHook Windows loader glue: DllMain, module paths, host fingerp
 larphook-core.workspace = true
 larphook-host.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true
