@@ -80,6 +80,7 @@ required. On Linux (no game) the same commands build and test every crate.
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md): Lua API and C ABI
 - [docs/MOD_AUTHOR_GUIDE.md](docs/MOD_AUTHOR_GUIDE.md): package format and examples
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md): what is real, blocked or missing
+- [docs/GAME_SUPPORT_CHECKLIST.md](docs/GAME_SUPPORT_CHECKLIST.md): what a game build needs before it is supported
 - [docs/SECURITY.md](docs/SECURITY.md): trust model and limits
 - [docs/TEST_REPORT.md](docs/TEST_REPORT.md): tests, benchmarks, what was not run
 - [PROGRESS.md](PROGRESS.md): milestone state and next steps
