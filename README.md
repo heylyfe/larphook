@@ -79,7 +79,6 @@ required. On Linux (no game) the same commands build and test every crate.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, threads, startup sequence
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md): Lua API and C ABI
 - [docs/MOD_AUTHOR_GUIDE.md](docs/MOD_AUTHOR_GUIDE.md): package format and examples
-- [docs/ATTACHMENTS_MOD.md](docs/ATTACHMENTS_MOD.md): design for the Bolt-On attachments mod
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md): what is real, blocked or missing
 - [docs/SECURITY.md](docs/SECURITY.md): trust model and limits
 - [docs/TEST_REPORT.md](docs/TEST_REPORT.md): tests, benchmarks, what was not run
