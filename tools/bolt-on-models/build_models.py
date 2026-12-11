@@ -19,7 +19,6 @@ No game asset is used. The proxy guns are primitives. The fit shown here is
 geometric only: the repo has no real gun meshes, and the game was not launched.
 """
 
-import colorsys
 import json
 import math
 import os
@@ -120,19 +119,6 @@ ITEMS = [
     ("paint.worn", "paint", "worn", "Worn paint", 450, {}),
 ]
 
-SLOT_HUE = {
-    "muzzle": 0.07,
-    "barrel": 0.10,
-    "optic": 0.58,
-    "underbarrel": 0.33,
-    "magazine": 0.02,
-    "stock": 0.13,
-    "ammo": 0.16,
-    "charm": 0.09,
-    "paint": 0.28,
-}
-
-
 # ---------------------------------------------------------------- scene helpers
 
 def wipe():
@@ -144,10 +130,30 @@ def wipe():
                 block.remove(unused)
 
 
-def material(name, rgb, rough=0.55, metal=0.5):
+# Real surface materials. Values are for a Principled BSDF: base colour in
+# linear space, roughness, metallic, plus optional transmission and IOR.
+PALETTE = {
+    "anodised": ((0.075, 0.078, 0.085), 0.30, 1.0, {}),
+    "steel": ((0.46, 0.47, 0.49), 0.26, 1.0, {}),
+    "blued": ((0.085, 0.090, 0.100), 0.20, 1.0, {}),
+    "alu": ((0.66, 0.67, 0.69), 0.34, 1.0, {}),
+    "polymer": ((0.055, 0.058, 0.062), 0.62, 0.0, {}),
+    "polymer_tan": ((0.34, 0.29, 0.20), 0.66, 0.0, {}),
+    "rubber": ((0.028, 0.028, 0.030), 0.92, 0.0, {}),
+    "glass": ((0.80, 0.88, 0.92), 0.04, 0.0, {"transmission": 0.95, "ior": 1.52}),
+    "brass": ((0.76, 0.58, 0.24), 0.28, 1.0, {}),
+    "copper": ((0.74, 0.40, 0.24), 0.30, 1.0, {}),
+    "olive": ((0.22, 0.24, 0.13), 0.55, 0.0, {}),
+    "worn": ((0.28, 0.28, 0.26), 0.72, 0.55, {}),
+}
+
+
+def material(name, rgb=None, rough=0.55, metal=0.5, **extra):
     existing = bpy.data.materials.get(name)
     if existing:
         return existing
+    if rgb is None:
+        rgb, rough, metal, extra = PALETTE[name]
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     node = mat.node_tree.nodes.get("Principled BSDF")
@@ -155,7 +161,13 @@ def material(name, rgb, rough=0.55, metal=0.5):
         node.inputs["Base Color"].default_value = (*rgb, 1.0)
         node.inputs["Metallic"].default_value = metal
         node.inputs["Roughness"].default_value = rough
+        if extra.get("transmission"):
+            node.inputs["Transmission Weight"].default_value = extra["transmission"]
+        if extra.get("ior"):
+            node.inputs["IOR"].default_value = extra["ior"]
     mat.diffuse_color = (*rgb, 1.0)
+    mat.roughness = rough
+    mat.metallic = metal
     return mat
 
 
@@ -219,27 +231,34 @@ def label(body, size, loc):
     obj.data.size = size
     obj.data.align_x = "CENTER"
     obj.data.align_y = "CENTER"
-    obj.data.materials.append(material("label", (0.10, 0.11, 0.12), 0.8, 0.0))
+    obj.data.materials.append(material("label", (0.05, 0.05, 0.06), 0.8, 0.0))
     return obj
 
 
+# Which real material each slot uses for its body, trim and hard parts.
+SLOT_MATERIALS = {
+    "muzzle": ("anodised", "steel", "steel"),
+    "barrel": ("blued", "steel", "steel"),
+    "optic": ("anodised", "polymer", "steel"),
+    "underbarrel": ("polymer", "polymer", "steel"),
+    "magazine": ("polymer", "polymer", "steel"),
+    "stock": ("polymer", "polymer", "steel"),
+    "ammo": ("copper", "brass", "brass"),
+    "charm": ("brass", "brass", "brass"),
+    "paint": ("olive", "worn", "steel"),
+}
+
+
 def item_materials(item):
-    _, slot, _, _, price, _ = item
-    hue = SLOT_HUE[slot]
-    rank = min(1.0, price / 6000.0)
-    body = colorsys.hsv_to_rgb(hue, 0.55 + 0.15 * rank, 0.45 + 0.22 * rank)
-    dark = colorsys.hsv_to_rgb(hue, 0.45, 0.22 + 0.10 * rank)
-    metal = material(f"{slot}-body", body, 0.45, 0.65)
-    trim = material(f"{slot}-dark", dark, 0.55, 0.35)
-    steel = material("steel", (0.34, 0.36, 0.40), 0.35, 0.95)
-    return metal, trim, steel
+    body, trim, steel = (material(name) for name in SLOT_MATERIALS[item[1]])
+    return body, trim, steel, material("rubber"), material("glass")
 
 
 # ---------------------------------------------------------------- part builders
 
 def build_muzzle(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     objs = [cyl("collar", 0.0125, 0.028, (0.014, 0, 0), mat=steel)]
     if key == "none":
         objs.append(cyl("thread", 0.0095, 0.022, (0.033, 0, 0), mat=trim))
@@ -281,7 +300,7 @@ def build_muzzle(item):
 
 def build_barrel(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     objs = [cyl("chamber", 0.017, 0.05, (0.025, 0, 0), mat=steel)]
     length = {"none": 0.30, "long": 0.46, "short": 0.18, "heavy": 0.36, "light": 0.36}[key]
     radius = {"none": 0.0100, "long": 0.0095, "short": 0.0095,
@@ -312,7 +331,7 @@ def rail_clamp(mat, z):
 
 def build_optic(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     zoom = eff.get("zoom", 1.0)
     objs = rail_clamp(steel, 0.003)
     if key == "irons":
@@ -322,7 +341,7 @@ def build_optic(item):
     elif key in ("reddot", "holo"):
         height = 0.034 if key == "reddot" else 0.040
         objs.append(box("housing", (0.055, 0.030, height), (0, 0, 0.008 + height / 2), mat=body))
-        objs.append(cyl("window", 0.012, 0.006, (0.029, 0, 0.008 + height / 2), mat=steel, verts=20))
+        objs.append(cyl("window", 0.012, 0.006, (0.029, 0, 0.008 + height / 2), mat=glass, verts=20))
         objs.append(box("hood", (0.050, 0.034, 0.006),
                         (-0.002, 0, 0.008 + height), mat=trim))
     elif key == "canted":
@@ -330,6 +349,8 @@ def build_optic(item):
                         rot=(0, 0, math.radians(35)), mat=body))
         objs.append(cyl("tube", 0.009, 0.030, (0.010, 0.030, 0.018),
                         rot=(0, 0, math.radians(35)), mat=steel))
+        objs.append(cyl("lens", 0.0075, 0.003, (0.026, 0.030, 0.018),
+                        rot=(0, 0, math.radians(35)), mat=glass, verts=20))
     else:
         length = 0.09 + 0.035 * zoom
         radius = 0.015 + 0.0016 * zoom
@@ -342,18 +363,20 @@ def build_optic(item):
         objs.append(cyl("turret", 0.007, 0.014, (0, 0, z + radius + 0.004), mat=steel))
         for offset in (-0.030, 0.025):
             objs.append(cyl("ring", radius + 0.004, 0.012, (offset, 0, z), mat=trim))
+        objs.append(cyl("lens", radius - 0.001, 0.004,
+                        (length / 2 - 0.017, 0, z), mat=glass, verts=24))
         if key == "thermal":
             objs.append(box("battery", (0.032, 0.020, 0.018),
                             (-0.050, 0, 0.010), mat=trim))
         if key == "nightvision":
             objs.append(cyl("lens", 0.010, 0.006,
-                            (length / 2 + 0.005, 0, z), mat=steel))
+                            (length / 2 + 0.005, 0, z), mat=glass))
     return join(objs, item[0])
 
 
 def build_underbarrel(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     objs = rail_clamp(steel, -0.003)
     if key == "none":
         pass
@@ -372,29 +395,29 @@ def build_underbarrel(item):
             objs.append(cyl("leg", 0.0055, 0.110, (side * 0.030, 0, -0.075),
                             axis="Z", rot=(0, side * math.radians(28), 0), mat=body))
             objs.append(box("foot", (0.030, 0.012, 0.008),
-                            (side * 0.028, 0, -0.128), mat=trim))
+                            (side * 0.028, 0, -0.128), mat=rubber))
     elif key == "laser":
         objs.append(box("body", (0.050, 0.024, 0.020), (0.004, 0, -0.020), mat=body))
-        objs.append(cyl("lens", 0.006, 0.004, (0.031, 0, -0.020), mat=steel))
+        objs.append(cyl("lens", 0.006, 0.004, (0.031, 0, -0.020), mat=glass))
         objs.append(box("switch", (0.012, 0.006, 0.008), (-0.020, 0.014, -0.018), mat=trim))
     elif key == "flashlight":
         objs.append(cyl("body", 0.014, 0.070, (0.008, 0, -0.022), mat=body))
         objs.append(cyl("bezel", 0.016, 0.010, (0.048, 0, -0.022), mat=steel))
-        objs.append(cyl("lens", 0.013, 0.003, (0.054, 0, -0.022), mat=trim))
+        objs.append(cyl("lens", 0.013, 0.003, (0.054, 0, -0.022), mat=glass))
     elif key == "sling":
         objs.append(box("loop", (0.010, 0.030, 0.020), (0, 0, -0.016), mat=steel))
         for side in (-1, 1):
             objs.append(cyl("strap", 0.004, 0.095, (side * 0.026, 0, -0.062),
-                            axis="Z", rot=(0, side * math.radians(24), 0), mat=body))
+                            axis="Z", rot=(0, side * math.radians(24), 0), mat=rubber))
         objs.append(cyl("straplow", 0.004, 0.065, (0, 0, -0.108),
-                        axis="X", mat=body))
+                        axis="X", mat=rubber))
         objs.append(box("looplow", (0.010, 0.020, 0.010), (0.030, 0, -0.108), mat=steel))
     return join(objs, item[0])
 
 
 def build_magazine(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     objs = []
     if key == "drum":
         objs.append(cyl("drum", 0.052, 0.030, (0, 0, -0.075), axis="Y", mat=body, verts=28))
@@ -427,7 +450,7 @@ def build_magazine(item):
 
 def build_stock(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     objs = [box("latch", (0.030, 0.026, 0.026), (-0.015, 0, 0), mat=steel)]
     if key == "folding":
         objs.append(box("hinge", (0.014, 0.032, 0.020), (-0.032, 0, 0), mat=trim))
@@ -439,7 +462,7 @@ def build_stock(item):
         objs.append(box("tube", (length, 0.026, 0.030), (-0.030 - length / 2, 0, 0),
                         mat=body))
         objs.append(box("butt", (0.024, 0.040, 0.080), (-0.030 - length, 0, -0.004),
-                        mat=trim))
+                        mat=rubber))
         if key == "heavy":
             objs.append(box("weight", (0.060, 0.032, 0.048),
                             (-0.070 - length / 2, 0, -0.010), mat=steel))
@@ -452,13 +475,13 @@ def build_stock(item):
                             (-0.070 - length / 2, 0, 0.020), mat=trim))
         else:
             objs.append(box("pad", (0.008, 0.038, 0.076),
-                            (-0.030 - length - 0.012, 0, -0.004), mat=steel))
+                            (-0.030 - length - 0.012, 0, -0.004), mat=rubber))
     return join(objs, item[0])
 
 
 def build_ammo(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     length, radius = {
         "standard": (0.060, 0.0070),
         "ap": (0.064, 0.0068),
@@ -490,7 +513,7 @@ def build_ammo(item):
 
 def build_charm(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     objs = []
     if key == "brass-olive":
         bpy.ops.mesh.primitive_uv_sphere_add(radius=0.016, location=(0, 0, 0.028),
@@ -516,7 +539,7 @@ def build_charm(item):
 
 def build_paint(item):
     _, _, key, _, price, eff = item
-    body, trim, steel = item_materials(item)
+    body, trim, steel, rubber, glass = item_materials(item)
     chip = box("chip", (0.070, 0.006, 0.045), (0, 0, 0.014), mat=body)
     chips = [chip]
     chips.append(box("back", (0.076, 0.004, 0.051), (-0.002, 0.005, 0.014), mat=steel))
@@ -562,9 +585,9 @@ RECEIVER = {
 
 def build_proxy(family, with_barrel=True):
     length, height, width, barrel_len, barrel_r, grip = RECEIVER[family]
-    body = material("gun-body", (0.20, 0.21, 0.23), 0.55, 0.6)
-    dark = material("gun-dark", (0.12, 0.13, 0.14), 0.6, 0.4)
-    steel = material("steel", (0.30, 0.31, 0.33), 0.35, 0.95)
+    body = material("gun-body", (0.085, 0.090, 0.098), 0.58, 0.35)
+    dark = material("gun-dark", (0.045, 0.047, 0.052), 0.66, 0.25)
+    steel = material("steel")
 
     objs = [box("receiver", (length, width, height), (0, 0, 0), mat=body)]
     objs.append(box("railbase", (length * 0.8, RAIL_W, 0.004),
@@ -612,23 +635,46 @@ def mounts(family):
 # ---------------------------------------------------------------- render setup
 
 def setup_render():
+    """EEVEE with a small studio: soft key, fill and rim, grey backdrop."""
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.engine = "BLENDER_EEVEE"
     scene.render.resolution_x = 1024
     scene.render.resolution_y = 768
     scene.render.resolution_percentage = 100
     scene.render.film_transparent = False
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
-    shading = scene.display.shading
-    shading.light = "FLAT"
-    shading.color_type = "MATERIAL"
-    shading.show_shadows = False
-    shading.show_cavity = True
-    shading.cavity_type = "BOTH"
-    shading.background_type = "VIEWPORT"
-    shading.background_color = (0.92, 0.93, 0.94)
-    scene.display.render_aa = "8"
+    if hasattr(scene, "eevee"):
+        scene.eevee.taa_render_samples = 48
+        if hasattr(scene.eevee, "use_raytracing"):
+            scene.eevee.use_raytracing = True
+    try:
+        scene.view_settings.view_transform = "AgX"
+        scene.view_settings.look = "AgX - Medium High Contrast"
+    except TypeError:
+        pass
+
+    world = bpy.data.worlds.get("studio") or bpy.data.worlds.new("studio")
+    scene.world = world
+    world.use_nodes = True
+    background = world.node_tree.nodes["Background"]
+    background.inputs[0].default_value = (0.30, 0.32, 0.35, 1.0)
+    background.inputs[1].default_value = 0.5
+
+    for name, location, energy, size in (
+        ("key", (0.75, -1.10, 1.30), 90.0, 1.1),
+        ("fill", (-1.15, -0.90, 0.45), 28.0, 1.5),
+        ("rim", (0.20, 1.20, 1.00), 45.0, 0.9),
+    ):
+        data = bpy.data.lights.new(name, "AREA")
+        data.energy = energy
+        data.size = size
+        light = bpy.data.objects.new(name, data)
+        light.location = location
+        light.rotation_euler = (
+            Vector((0, 0, 0)) - Vector(location)
+        ).to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(light)
 
     bpy.ops.object.camera_add(location=(0, -5, 0), rotation=(math.pi / 2, 0, 0))
     camera = bpy.context.active_object
@@ -636,16 +682,17 @@ def setup_render():
     camera.data.type = "ORTHO"
     scene.camera = camera
 
-    bpy.ops.mesh.primitive_plane_add(size=6, location=(0, 1.5, 0),
+    bpy.ops.mesh.primitive_plane_add(size=8, location=(0, 1.5, 0),
                                      rotation=(math.pi / 2, 0, 0))
     backdrop = bpy.context.active_object
     backdrop.name = "backdrop"
-    backdrop.data.materials.append(material("backdrop", (0.93, 0.94, 0.95), 0.9, 0.0))
+    backdrop.data.materials.append(material("backdrop", (0.26, 0.27, 0.29), 0.90, 0.0))
     return camera
 
 
 def frame(camera, width, height, centre_x=0.0, centre_z=0.0):
-    aspect = 1024 / 768
+    scene = bpy.context.scene
+    aspect = scene.render.resolution_x / scene.render.resolution_y
     scale = max(width * 1.05, height * aspect * 1.05)
     camera.data.ortho_scale = scale
     camera.location = (centre_x, -5, centre_z)
@@ -701,6 +748,8 @@ def export_items(manifest):
 def render_sheet(slot, items, camera, manifest):
     wipe()
     camera = setup_render()
+    bpy.context.scene.render.resolution_x = 1200
+    bpy.context.scene.render.resolution_y = 640
     objs = []
     per_row = 3 if slot in ("ammo", "charm", "paint") else 4
     rows = [items[index:index + per_row] for index in range(0, len(items), per_row)]
@@ -802,7 +851,7 @@ def render_charm_paint(camera, manifest):
 def build_library():
     wipe()
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.engine = "BLENDER_EEVEE"
     by_slot = {}
     for item in ITEMS:
         by_slot.setdefault(item[1], []).append(item)

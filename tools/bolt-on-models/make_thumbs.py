@@ -3,13 +3,13 @@
 Usage:
   blender --background --python tools/bolt-on-models/make_thumbs.py
 
-Reads `out/bolt-on.blend`, renders every mesh object alone on a grey
-background to `out/thumbs/<object name>.png` at 400x300, using Workbench.
-The object names are the catalogue ids.
+Reads `out/bolt-on.blend`, renders every mesh object alone on a dark
+background to `out/thumbs/<object name>.png` at 400x300, with EEVEE and a
+three-light studio so the materials read. The object names are the catalogue
+ids.
 """
 
 import os
-import sys
 
 import bpy
 from mathutils import Vector
@@ -27,6 +27,39 @@ def bounds(obj):
     return low, high
 
 
+def studio(scene):
+    scene.render.engine = "BLENDER_EEVEE"
+    if hasattr(scene, "eevee"):
+        scene.eevee.taa_render_samples = 32
+    try:
+        scene.view_settings.view_transform = "AgX"
+        scene.view_settings.look = "AgX - Medium High Contrast"
+    except TypeError:
+        pass
+
+    world = bpy.data.worlds.get("thumb-world") or bpy.data.worlds.new("thumb-world")
+    scene.world = world
+    world.use_nodes = True
+    background = world.node_tree.nodes["Background"]
+    background.inputs[0].default_value = (0.020, 0.022, 0.026, 1.0)
+    background.inputs[1].default_value = 1.0
+
+    for name, location, energy, size in (
+        ("key", (0.6, -0.9, 1.0), 60.0, 0.8),
+        ("fill", (-0.9, -0.7, 0.3), 20.0, 1.0),
+        ("rim", (0.1, 0.9, 0.8), 35.0, 0.7),
+    ):
+        data = bpy.data.lights.new(name, "AREA")
+        data.energy = energy
+        data.size = size
+        light = bpy.data.objects.new(name, data)
+        light.location = location
+        light.rotation_euler = (
+            Vector((0, 0, 0)) - Vector(location)
+        ).to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(light)
+
+
 def main():
     if not os.path.isfile(BLEND):
         raise SystemExit(f"missing {BLEND}; run build_models.py first")
@@ -34,17 +67,11 @@ def main():
     os.makedirs(OUT, exist_ok=True)
 
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_WORKBENCH"
-    scene.display.shading.light = "STUDIO"
-    scene.display.shading.color_type = "MATERIAL"
-    scene.display.shading.show_cavity = True
     scene.render.resolution_x = WIDTH
     scene.render.resolution_y = HEIGHT
     scene.render.resolution_percentage = 100
     scene.render.film_transparent = False
-    scene.world.color = (0.09, 0.11, 0.13)
-    scene.display.shading.background_type = "VIEWPORT"
-    scene.display.shading.background_color = (0.09, 0.11, 0.13)
+    studio(scene)
 
     camera_data = bpy.data.cameras.new("thumb-camera")
     camera = bpy.data.objects.new("thumb-camera", camera_data)

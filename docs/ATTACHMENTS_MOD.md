@@ -610,7 +610,11 @@ rail is M1913-style: 21.2 mm wide, 10 mm slot pitch. Each slot has its own
 interface: a threaded collar for muzzle parts, a rail clamp for optics and
 underbarrel parts, a catch ledge for magazines, a latch for stocks.
 
-Limits: the models are primitives, with no textures and no LODs. The repo has no
+Surfaces use real material values: dark anodised aluminium, steel, blued
+steel, polymer, rubber, glass for optic lenses, brass and copper. Renders use
+EEVEE with a three-light studio. There are no image texture files.
+
+Limits: the models are primitives, with no image textures and no LODs. The repo has no
 real gun meshes, and the game files are packed and encrypted, so the fit is
 geometric: a part sits on a proxy rail or barrel. It is not proof of fit on a
 real gun. Nothing here is loaded by LarpHook.

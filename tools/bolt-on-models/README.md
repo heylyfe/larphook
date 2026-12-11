@@ -55,6 +55,23 @@ The six proxy guns are primitives: receiver, top rail with teeth, barrel,
 grip, magazine well and an underside rail. They are sized per family, not
 copied from the game.
 
+## Materials
+
+Every part uses shared Principled BSDF materials. Renders use EEVEE with a
+key, fill and rim light, so metallic surfaces show highlights and roughness
+reads on the surface.
+
+| Material | Used on | Metallic | Roughness |
+|---|---|---|---|
+| Dark anodised | muzzle bodies, optic housings | 1.0 | 0.30 |
+| Steel | rings, caps, rails, screws | 1.0 | 0.26 |
+| Blued steel | barrels | 1.0 | 0.20 |
+| Polymer | grips, magazines, stocks | 0.0 | 0.62 |
+| Rubber | butt pads, bipod feet, slings | 0.0 | 0.92 |
+| Glass | optic lenses | 0.0 | 0.04, transmission 0.95 |
+| Brass | cases, charms, rim | 1.0 | 0.28 |
+| Copper | bullet tips | 1.0 | 0.30 |
+
 ## Limits
 
 - **No real gun meshes.** The repo has no game weapon models, and the game
@@ -64,8 +81,8 @@ copied from the game.
   nothing here is loaded by LarpHook.
 - **Primitives only.** Shapes are boxes, cylinders and cones. They read as
   attachments at a glance, not as final art.
-- **No textures.** Colour comes from one material per slot, with the value
-  driven by price.
+- **No image textures.** Surfaces use material values only: dark anodised
+  aluminium, steel, blued steel, polymer, rubber, glass, brass and copper.
 
 ## Add an item
 
