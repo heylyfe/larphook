@@ -416,6 +416,7 @@ impl Runtime {
             id,
             &root,
             &manifest.r#mod.entry,
+            manifest.permissions.assets,
             LuaLimits::from_config(&self.config.lua),
         )?;
         let _ = self.bus.dispatch(Event::with_payload(
@@ -834,7 +835,13 @@ fn load_packages(
             continue;
         }
         let entry = candidate.manifest.r#mod.entry.clone();
-        match scripts.load(id, &root, &entry, LuaLimits::from_config(&config.lua)) {
+        match scripts.load(
+            id,
+            &root,
+            &entry,
+            candidate.manifest.permissions.assets,
+            LuaLimits::from_config(&config.lua),
+        ) {
             Ok(()) => {
                 let _ = session.loaded_mod(id);
                 report.loaded.push(id.clone());

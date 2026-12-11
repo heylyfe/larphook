@@ -22,7 +22,7 @@ use larphook_core::logging::{LogLevel, Logger};
 use larphook_core::paths::{safe_join, validate_mod_id};
 use larphook_events::{EventBus, SubscriptionHandle};
 use larphook_scheduler::{Scheduler, TimerHandle};
-use mlua::{Function, HookTriggers, Lua, RegistryKey, Table, Value, VmState};
+use mlua::{Function, HookTriggers, Lua, MultiValue, RegistryKey, Table, Value, VmState};
 use serde_json::json;
 
 /// The Lua API version. A mod may test `Larp.API_VERSION`.
@@ -161,6 +161,8 @@ pub struct ModScript {
     on_unload: Rc<RefCell<Option<RegistryKey>>>,
     events: Receiver<InboundEvent>,
     data_dir: PathBuf,
+    package_root: PathBuf,
+    assets: bool,
 }
 
 impl ModScript {
@@ -175,6 +177,8 @@ impl ModScript {
         bus: Arc<EventBus>,
         scheduler: Rc<RefCell<Scheduler>>,
         data_dir: PathBuf,
+        package_root: PathBuf,
+        assets: bool,
         config: serde_json::Value,
     ) -> LarpResult<Self> {
         validate_mod_id(id)?;
@@ -223,6 +227,8 @@ impl ModScript {
             on_unload,
             events: rx,
             data_dir,
+            package_root,
+            assets,
         };
         script.sandbox()?;
         script.install_api(bus, tx, config)?;
@@ -534,6 +540,32 @@ impl ModScript {
                 .map_err(internal)?;
         }
         root.set("Storage", storage).map_err(internal)?;
+
+        // ---- Larp.Assets (read-only files the package ships)
+        let assets = lua.create_table().map_err(internal)?;
+        let read_root = self.package_root.clone();
+        let read_allowed = self.assets;
+        assets
+            .set(
+                "read",
+                lua.create_function(move |lua, name: String| {
+                    asset_bytes_value(lua, read_asset(&read_root, read_allowed, &name))
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        let size_root = self.package_root.clone();
+        let size_allowed = self.assets;
+        assets
+            .set(
+                "size",
+                lua.create_function(move |lua, name: String| {
+                    asset_size_value(lua, asset_size(&size_root, size_allowed, &name))
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        root.set("Assets", assets).map_err(internal)?;
 
         // ---- Larp.Config (read-only snapshot)
         let config_table = json_to_lua(lua, &config).map_err(internal)?;
@@ -1040,6 +1072,7 @@ impl ScriptHost {
         id: &str,
         package_root: &Path,
         entry: &str,
+        assets: bool,
         limits: LuaLimits,
     ) -> LarpResult<()> {
         if self.script(id).is_some() {
@@ -1048,7 +1081,7 @@ impl ScriptHost {
                 format!("{id} is already loaded"),
             ));
         }
-        let script = self.build(id, package_root, entry, limits)?;
+        let script = self.build(id, package_root, entry, assets, limits)?;
         self.scripts.push(script);
         Ok(())
     }
@@ -1059,6 +1092,7 @@ impl ScriptHost {
         id: &str,
         package_root: &Path,
         entry: &str,
+        assets: bool,
         limits: LuaLimits,
     ) -> LarpResult<ModScript> {
         let data_dir = self.data_root.join(id);
@@ -1076,6 +1110,8 @@ impl ScriptHost {
             Arc::clone(&self.bus),
             Rc::clone(&self.scheduler),
             data_dir,
+            package_root.to_path_buf(),
+            assets,
             config,
         )?;
         let entry_path = safe_join(package_root, entry)?;
@@ -1095,6 +1131,7 @@ impl ScriptHost {
         id: &str,
         package_root: &Path,
         entry: &str,
+        assets: bool,
         limits: LuaLimits,
     ) -> LarpResult<()> {
         let Some(position) = self.scripts.iter().position(|script| script.id == id) else {
@@ -1103,7 +1140,7 @@ impl ScriptHost {
                 format!("{id} is not loaded"),
             ));
         };
-        let mut fresh = self.build(id, package_root, entry, limits)?;
+        let mut fresh = self.build(id, package_root, entry, assets, limits)?;
         fresh.flush_timers();
         let mut old = std::mem::replace(&mut self.scripts[position], fresh);
         old.unload(&self.bus);
@@ -1137,6 +1174,75 @@ impl ScriptHost {
     pub fn total_timers(&self) -> usize {
         self.scheduler.borrow().len()
     }
+}
+
+/// Largest file `Larp.Assets.read` returns, the same cap as one archive entry.
+const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Resolve an asset name inside the package. `safe_join` refuses absolute
+/// paths, drive letters, backslashes and `..`, so a name cannot leave the
+/// package folder.
+fn asset_path(root: &Path, allowed: bool, name: &str) -> Result<PathBuf, String> {
+    if !allowed {
+        return Err("PERMISSION_DENIED: the assets permission is off in mod.toml".to_owned());
+    }
+    safe_join(root, name).map_err(|error| format!("{}: {}", error.code, error.message))
+}
+
+fn asset_metadata(root: &Path, allowed: bool, name: &str) -> Result<std::fs::Metadata, String> {
+    let path = asset_path(root, allowed, name)?;
+    let metadata = std::fs::metadata(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            format!("NOT_FOUND: no asset {name}")
+        } else {
+            format!("IO: {error}")
+        }
+    })?;
+    if !metadata.is_file() {
+        return Err(format!("NOT_FOUND: no asset {name}"));
+    }
+    Ok(metadata)
+}
+
+fn read_asset(root: &Path, allowed: bool, name: &str) -> Result<Vec<u8>, String> {
+    let metadata = asset_metadata(root, allowed, name)?;
+    if metadata.len() > MAX_ASSET_BYTES {
+        return Err(format!(
+            "LIMIT_EXCEEDED: asset {name} is larger than 64 MiB"
+        ));
+    }
+    let path = asset_path(root, allowed, name)?;
+    std::fs::read(&path).map_err(|error| format!("IO: {error}"))
+}
+
+fn asset_size(root: &Path, allowed: bool, name: &str) -> Result<u64, String> {
+    Ok(asset_metadata(root, allowed, name)?.len())
+}
+
+/// `read` returns the bytes, or `nil, reason`.
+fn asset_bytes_value(lua: &Lua, result: Result<Vec<u8>, String>) -> mlua::Result<MultiValue> {
+    let mut out = MultiValue::new();
+    match result {
+        Ok(bytes) => out.push_back(Value::String(lua.create_string(&bytes)?)),
+        Err(reason) => {
+            out.push_back(Value::Nil);
+            out.push_back(Value::String(lua.create_string(&reason)?));
+        }
+    }
+    Ok(out)
+}
+
+/// `size` returns the byte count, or `nil, reason`.
+fn asset_size_value(lua: &Lua, result: Result<u64, String>) -> mlua::Result<MultiValue> {
+    let mut out = MultiValue::new();
+    match result {
+        Ok(size) => out.push_back(Value::Integer(size as i64)),
+        Err(reason) => {
+            out.push_back(Value::Nil);
+            out.push_back(Value::String(lua.create_string(&reason)?));
+        }
+    }
+    Ok(out)
 }
 
 fn read_package_config(root: &Path) -> Option<serde_json::Value> {
@@ -1198,10 +1304,18 @@ mod tests {
     }
 
     fn load(fixture: &mut Fixture, source: &str) -> LarpResult<()> {
+        load_with_assets(fixture, source, false)
+    }
+
+    fn load_with_assets(fixture: &mut Fixture, source: &str, assets: bool) -> LarpResult<()> {
         std::fs::write(fixture.package.join("main.lua"), source).unwrap();
-        fixture
-            .host
-            .load("example.test", &fixture.package, "main.lua", limits())
+        fixture.host.load(
+            "example.test",
+            &fixture.package,
+            "main.lua",
+            assets,
+            limits(),
+        )
     }
 
     #[test]
@@ -1212,6 +1326,110 @@ mod tests {
         let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
         assert!(
             text.contains("[example.test] hello from the test"),
+            "{text}"
+        );
+    }
+
+    fn write_asset(fixture: &Fixture, name: &str, bytes: &[u8]) {
+        let path = fixture.package.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn assets_are_refused_without_the_permission() {
+        let mut fixture = fixture();
+        write_asset(&fixture, "assets/part.bin", b"glTF");
+        load_with_assets(
+            &mut fixture,
+            r#"
+local data, why = Larp.Assets.read("assets/part.bin")
+assert(data == nil)
+Larp.Log.info("read refused: " .. tostring(why))
+local size, size_why = Larp.Assets.size("assets/part.bin")
+assert(size == nil)
+Larp.Log.info("size refused: " .. tostring(size_why))
+"#,
+            false,
+        )
+        .unwrap();
+        fixture.logger.flush();
+        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
+        assert!(text.contains("read refused: PERMISSION_DENIED"), "{text}");
+        assert!(text.contains("size refused: PERMISSION_DENIED"), "{text}");
+    }
+
+    #[test]
+    fn assets_read_returns_the_bytes_and_the_size() {
+        let mut fixture = fixture();
+        write_asset(&fixture, "assets/part.glb", b"glTF\x02\x00\x00\x00");
+        load_with_assets(
+            &mut fixture,
+            r#"
+local data, why = Larp.Assets.read("assets/part.glb")
+assert(data, why)
+assert(#data == 8)
+assert(data:sub(1, 4) == "glTF")
+local size, size_why = Larp.Assets.size("assets/part.glb")
+assert(size == 8, size_why)
+Larp.Log.info("asset bytes " .. #data .. " size " .. size)
+"#,
+            true,
+        )
+        .unwrap();
+        fixture.logger.flush();
+        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
+        assert!(text.contains("asset bytes 8 size 8"), "{text}");
+    }
+
+    #[test]
+    fn an_asset_name_cannot_leave_the_package() {
+        let mut fixture = fixture();
+        write_asset(&fixture, "assets/part.bin", b"ok");
+        load_with_assets(
+            &mut fixture,
+            r#"
+local escapes = {
+    "../../etc/passwd",
+    "/etc/passwd",
+    "assets/../../outside.bin",
+    "C:/Windows/win.ini",
+    "assets\\part.bin",
+}
+for _, name in ipairs(escapes) do
+    local data, why = Larp.Assets.read(name)
+    assert(data == nil, name)
+    assert(type(why) == "string" and #why > 0, name)
+    Larp.Log.info("refused " .. name .. ": " .. why)
+end
+"#,
+            true,
+        )
+        .unwrap();
+        fixture.logger.flush();
+        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
+        assert!(text.contains("path traversal refused"), "{text}");
+        assert!(text.contains("absolute path refused"), "{text}");
+        assert!(text.contains("backslash in path refused"), "{text}");
+    }
+
+    #[test]
+    fn a_missing_asset_gives_a_clean_error() {
+        let mut fixture = fixture();
+        load_with_assets(
+            &mut fixture,
+            r#"
+local data, why = Larp.Assets.read("assets/none.glb")
+assert(data == nil)
+Larp.Log.info("missing: " .. tostring(why))
+"#,
+            true,
+        )
+        .unwrap();
+        fixture.logger.flush();
+        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
+        assert!(
+            text.contains("missing: NOT_FOUND: no asset assets/none.glb"),
             "{text}"
         );
     }
@@ -1395,7 +1613,7 @@ mod tests {
         let package = fixture.package.clone();
         fixture
             .host
-            .reload("example.test", &package, "main.lua", limits())
+            .reload("example.test", &package, "main.lua", false, limits())
             .unwrap();
         fixture.logger.flush();
         let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
@@ -1429,7 +1647,7 @@ mod tests {
         std::fs::write(other.join("main.lua"), "assert(secret == nil)").unwrap();
         fixture
             .host
-            .load("example.other", &other, "main.lua", limits())
+            .load("example.other", &other, "main.lua", false, limits())
             .unwrap();
     }
 
@@ -1453,7 +1671,13 @@ mod tests {
         .unwrap();
         fixture
             .host
-            .reload("example.test", &fixture.package, "main.lua", limits())
+            .reload(
+                "example.test",
+                &fixture.package,
+                "main.lua",
+                false,
+                limits(),
+            )
             .unwrap();
         assert_eq!(
             fixture.bus.subscriber_count(None),
@@ -1476,7 +1700,13 @@ mod tests {
         std::fs::write(fixture.package.join("main.lua"), "this is not lua").unwrap();
         let error = fixture
             .host
-            .reload("example.test", &fixture.package, "main.lua", limits())
+            .reload(
+                "example.test",
+                &fixture.package,
+                "main.lua",
+                false,
+                limits(),
+            )
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::ManifestInvalid, "{error}");
         assert_eq!(

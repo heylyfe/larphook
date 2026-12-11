@@ -46,6 +46,7 @@ storage = true
 input = false
 ui = false
 network = false
+assets = false
 ```
 
 Rules:
@@ -66,6 +67,9 @@ Rules:
   must resolve `LarpHook_GetAPI` itself.
 - `network = true` is refused unless the user sets
   `security.allow_network_access = true`; there is no network API anyway.
+- `assets = true` lets the mod read files it ships, through `Larp.Assets`. It
+  is off by default. Names are relative to the package folder and cannot leave
+  it. Reading a file does not draw it: there is no model or render API yet.
 
 ## Lifecycle
 

@@ -15,6 +15,7 @@ pub mod names {
     pub const LUA: &str = "lua";
     pub const DIAGNOSTICS: &str = "diagnostics";
     pub const PACKAGES: &str = "packages";
+    pub const ASSETS: &str = "assets";
     pub const FRAME_METRICS: &str = "frame_metrics";
     pub const INPUT_KEYBOARD: &str = "input.keyboard";
     pub const UI_OVERLAY: &str = "ui.overlay";
@@ -34,6 +35,7 @@ pub const FRAMEWORK_CAPABILITIES: &[&str] = &[
     names::LUA,
     names::DIAGNOSTICS,
     names::PACKAGES,
+    names::ASSETS,
 ];
 
 /// Capabilities that need a verified host integration point.

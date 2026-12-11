@@ -4,6 +4,11 @@
 
 ### Added
 
+- `Larp.Assets`: `read(name)` and `size(name)` read a file the package ships,
+  such as a `.glb` model. It needs `assets = true` in `mod.toml` and is off by
+  default. Names resolve with `safe_join`, so `..`, absolute paths, drive
+  letters and backslashes are refused. Failures return `nil, "CODE: reason"`.
+  Reading a file does not draw it; there is still no model or render API.
 - Config watch in development mode: a changed `config.toml` reloads that mod
   within about 250 ms, so `Larp.Config` edits apply without a restart. The bytes
   are compared, so an unchanged save does nothing.

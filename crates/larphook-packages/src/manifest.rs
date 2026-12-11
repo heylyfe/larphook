@@ -25,6 +25,8 @@ pub struct Permissions {
     pub input: bool,
     pub ui: bool,
     pub network: bool,
+    /// Read-only access to files the package ships, through `Larp.Assets`.
+    pub assets: bool,
 }
 
 impl Default for Permissions {
@@ -34,6 +36,7 @@ impl Default for Permissions {
             input: false,
             ui: false,
             network: false,
+            assets: false,
         }
     }
 }

@@ -63,6 +63,28 @@ Repeating timers coalesce missed intervals. Runs are budgeted per tick.
 characters, no `..`. Values are strings, at most 64 KiB. Files live in
 `mods/LarpHook/data/<mod id>/`; writes are atomic (temp file + rename).
 
+### `Larp.Assets`
+
+`read(name)` and `size(name)`. Reads a file the package ships, such as a model
+or an image. `name` is relative to the package folder; absolute paths, drive
+letters, backslashes and `..` are refused. `read` returns the bytes as a Lua
+string, at most 64 MiB. `size` returns the byte count.
+
+Both return `nil, "CODE: reason"` on failure: `PERMISSION_DENIED` when the
+manifest does not set `assets = true`, `NOT_FOUND` for a missing file,
+`LIMIT_EXCEEDED` for a file over 64 MiB, and `IO` for a read error.
+
+```lua
+local bytes, why = Larp.Assets.read("assets/part.glb")
+if not bytes then
+    Larp.Log.warn("no model: " .. why)
+    return
+end
+Larp.Log.info("model bytes " .. #bytes)
+```
+
+Reading a file does not draw it. There is no model, mesh or render API yet.
+
 ### `Larp.Config`
 
 Read-only snapshot of the mod's own optional `config.toml`, as nested tables.
