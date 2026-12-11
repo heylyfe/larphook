@@ -23,7 +23,7 @@ use larphook_events::{Event, EventBus, names};
 use larphook_host::{
     DetachedHost, GameHost, HostBuild, NativePlugin, NativePluginLoader, UnsupportedLoader,
 };
-use larphook_lua::{LuaLimits, ScriptHost};
+use larphook_lua::{LuaLimits, ModPermissions, ScriptHost};
 use larphook_packages::{Candidate, ModManifest, ModType, Rejection, resolve};
 use larphook_scheduler::{Scheduler, SchedulerLimits};
 use semver::Version;
@@ -418,7 +418,7 @@ impl Runtime {
             id,
             &root,
             &manifest.r#mod.entry,
-            manifest.permissions.assets,
+            mod_permissions(&manifest),
             LuaLimits::from_config(&self.config.lua),
         )?;
         let _ = self.bus.dispatch(Event::with_payload(
@@ -664,6 +664,15 @@ fn load_compatibility(
     Ok(Some(manifest))
 }
 
+/// The permissions a script sees: each one defaults to off in `mod.toml`.
+fn mod_permissions(manifest: &ModManifest) -> ModPermissions {
+    ModPermissions {
+        assets: manifest.permissions.assets,
+        audio: manifest.permissions.audio,
+        prompts: manifest.permissions.ui_prompts,
+    }
+}
+
 struct PackageLoader<'a> {
     layout: &'a Layout,
     config: &'a Config,
@@ -841,7 +850,7 @@ fn load_packages(
             id,
             &root,
             &entry,
-            candidate.manifest.permissions.assets,
+            mod_permissions(&candidate.manifest),
             LuaLimits::from_config(&config.lua),
         ) {
             Ok(()) => {
