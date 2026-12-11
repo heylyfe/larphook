@@ -7,21 +7,23 @@ Date: 2026-12-11. Environment: Linux x64 container (Intel Xeon Platinum 8488C,
 
 ```text
 cargo test --workspace
-132 passed, 0 failed
+176 passed, 0 failed
 ```
 
 | Crate | Tests |
 |---|---|
-| `larphook-core` | 39 |
+| `larphook-core` | 43 |
 | `larphook-events` | 8 |
 | `larphook-scheduler` | 9 |
-| `larphook-packages` | 27 |
-| `larphook-host` | 10 |
-| `larphook-lua` | 15 |
+| `larphook-packages` | 29 |
+| `larphook-host` | 18 |
+| `larphook-lua` | 32 |
 | `larphook-diagnostics` | 3 |
-| `larphook-runtime` (unit) | 12 |
+| `larphook-runtime` (unit) | 14 |
+| `larphook-runtime` (assets, config reload, unload, sample) | 8 |
 | `larphook-runtime` (examples) | 5 |
 | `larphook-runtime` (native lifecycle) | 4 (+1 on Windows) |
+| `larphook-cli` | 3 |
 | C ABI layout (C, gcc) | 1 program |
 
 Coverage includes: config migration and quarantine, log rotation, event ordering
@@ -31,9 +33,13 @@ infinite-loop interruption, memory limits, storage key escapes, duplicate-free
 reload, failed reload rollback, session recovery, mod quarantine, every example
 package loading in the real runtime, the C ABI layout, and native package
 lifecycle through a mock loader (init with a compatible API, reverse-order
-shutdown, rejected init, disabled native packages). One Windows-only test loads
-the example DLL with the real `LoadLibraryW` loader. It ran on Windows x64 and
-is skipped when `LARPHOOK_TEST_NATIVE_DLL` is unset.
+shutdown, rejected init, disabled native packages). Audio and prompt tests
+check the recording null backends: a call with the permission or capability
+off is refused, a call with the permission on records the exact request, an
+escaping name is refused, a prompt can be listed, activated, removed and is
+removed when the mod unloads. One Windows-only test loads the example DLL with
+the real `LoadLibraryW` loader. It ran on Windows x64 and is skipped when
+`LARPHOOK_TEST_NATIVE_DLL` is unset.
 
 ## Checks run
 
@@ -41,7 +47,7 @@ is skipped when `LARPHOOK_TEST_NATIVE_DLL` is unset.
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` | 132 pass |
+| `cargo test --workspace` | 176 pass |
 | `cargo test --workspace` (Windows x64, `LARPHOOK_TEST_NATIVE_DLL` set) | 133 pass, 0 failed, 5 ignored (benchmarks) |
 | `cargo build -p larphook-dll` (Linux cdylib) | Pass |
 | `cargo check -p larphook-win --target x86_64-pc-windows-msvc` | Pass |

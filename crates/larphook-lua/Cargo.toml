@@ -9,6 +9,7 @@ description = "LarpHook Lua 5.4 runtime: isolation, limits and the Larp.* API"
 [dependencies]
 larphook-core.workspace = true
 larphook-events.workspace = true
+larphook-host.workspace = true
 larphook-scheduler.workspace = true
 mlua.workspace = true
 serde_json.workspace = true

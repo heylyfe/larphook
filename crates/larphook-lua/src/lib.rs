@@ -9,18 +9,20 @@
 //! bounded channel, so the event bus never touches Lua directly.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-use larphook_core::capabilities::CapabilitySet;
+use larphook_core::capabilities::{self, CapabilitySet};
 use larphook_core::error::{ErrorCode, LarpError, LarpResult};
 use larphook_core::lifecycle::LifecycleState;
 use larphook_core::logging::{LogLevel, Logger};
 use larphook_core::paths::{safe_join, validate_mod_id};
 use larphook_events::{EventBus, SubscriptionHandle};
+use larphook_host::audio::{AudioHandle, AudioHost, AudioRequest};
+use larphook_host::ui::{PromptHandle, PromptSpec, UiHost};
 use larphook_scheduler::{Scheduler, TimerHandle};
 use mlua::{Function, HookTriggers, Lua, MultiValue, RegistryKey, Table, Value, VmState};
 use serde_json::json;
@@ -35,6 +37,53 @@ pub const MAX_STORAGE_VALUE_BYTES: usize = 64 * 1024;
 pub const EVENT_QUEUE_CAPACITY: usize = 128;
 
 const HOOK_CHUNK: u64 = 500;
+
+/// What one mod's manifest allows. Every entry is off unless set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ModPermissions {
+    pub assets: bool,
+    pub audio: bool,
+    pub prompts: bool,
+}
+
+/// A refused call, with the reason a script sees as the second return value.
+#[derive(Debug, Clone, Copy)]
+struct FeatureGate {
+    allowed: bool,
+    capable: bool,
+    permission: &'static str,
+}
+
+impl FeatureGate {
+    fn new(
+        allowed: bool,
+        capabilities: &CapabilitySet,
+        name: &str,
+        permission: &'static str,
+    ) -> Self {
+        Self {
+            allowed,
+            capable: capabilities.has(name),
+            permission,
+        }
+    }
+
+    fn refusal(&self) -> Option<String> {
+        if !self.allowed {
+            return Some(format!(
+                "PERMISSION_DENIED: the {} permission is off in mod.toml",
+                self.permission
+            ));
+        }
+        if !self.capable {
+            return Some(format!(
+                "UNSUPPORTED: the {} capability is off for this build",
+                self.permission
+            ));
+        }
+        None
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LuaLimits {
@@ -96,6 +145,42 @@ impl ScriptFailure {
 fn raise(lua: &Lua, error: LarpError) -> mlua::Error {
     let _ = lua;
     mlua::Error::RuntimeError(format!("{}: {}", error.code, error.message))
+}
+
+/// `nil, reason`: the failure shape used by `Larp.Assets`, `Larp.Audio` and
+/// `Larp.UI`. The reason starts with a stable error code.
+fn refused(lua: &Lua, reason: String) -> mlua::Result<MultiValue> {
+    let mut out = MultiValue::new();
+    out.push_back(Value::Nil);
+    out.push_back(Value::String(lua.create_string(&reason)?));
+    Ok(out)
+}
+
+fn single_value(value: Value) -> MultiValue {
+    let mut out = MultiValue::new();
+    out.push_back(value);
+    out
+}
+
+/// Read the optional `{ volume, looping }` table of `Larp.Audio.play`.
+fn play_options(lua: &Lua, opts: Option<Table>) -> mlua::Result<(f32, bool)> {
+    let mut volume = 1.0f32;
+    let mut looping = false;
+    if let Some(opts) = opts {
+        if let Some(value) = opts.get::<Option<f64>>("volume")? {
+            if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                return Err(raise(
+                    lua,
+                    LarpError::invalid("volume must be between 0 and 1"),
+                ));
+            }
+            volume = value as f32;
+        }
+        if let Some(value) = opts.get::<Option<bool>>("looping")? {
+            looping = value;
+        }
+    }
+    Ok((volume, looping))
 }
 
 #[derive(Default)]
@@ -162,7 +247,18 @@ pub struct ModScript {
     events: Receiver<InboundEvent>,
     data_dir: PathBuf,
     package_root: PathBuf,
-    assets: bool,
+    permissions: ModPermissions,
+    audio: Arc<dyn AudioHost>,
+    ui: Arc<dyn UiHost>,
+    audio_handles: Rc<RefCell<BTreeMap<u64, AudioHandle>>>,
+    prompts: Rc<RefCell<BTreeMap<u64, PromptEntry>>>,
+}
+
+/// One registered prompt: its backend handle and the Lua callback.
+struct PromptEntry {
+    handle: PromptHandle,
+    spec: PromptSpec,
+    callback: RegistryKey,
 }
 
 impl ModScript {
@@ -178,7 +274,9 @@ impl ModScript {
         scheduler: Rc<RefCell<Scheduler>>,
         data_dir: PathBuf,
         package_root: PathBuf,
-        assets: bool,
+        permissions: ModPermissions,
+        audio: Arc<dyn AudioHost>,
+        ui: Arc<dyn UiHost>,
         config: serde_json::Value,
     ) -> LarpResult<Self> {
         validate_mod_id(id)?;
@@ -228,7 +326,11 @@ impl ModScript {
             events: rx,
             data_dir,
             package_root,
-            assets,
+            permissions,
+            audio,
+            ui,
+            audio_handles: Rc::new(RefCell::new(BTreeMap::new())),
+            prompts: Rc::new(RefCell::new(BTreeMap::new())),
         };
         script.sandbox()?;
         script.install_api(bus, tx, config)?;
@@ -544,7 +646,7 @@ impl ModScript {
         // ---- Larp.Assets (read-only files the package ships)
         let assets = lua.create_table().map_err(internal)?;
         let read_root = self.package_root.clone();
-        let read_allowed = self.assets;
+        let read_allowed = self.permissions.assets;
         assets
             .set(
                 "read",
@@ -555,7 +657,7 @@ impl ModScript {
             )
             .map_err(internal)?;
         let size_root = self.package_root.clone();
-        let size_allowed = self.assets;
+        let size_allowed = self.permissions.assets;
         assets
             .set(
                 "size",
@@ -567,6 +669,229 @@ impl ModScript {
             .map_err(internal)?;
         root.set("Assets", assets).map_err(internal)?;
 
+        // ---- Larp.Audio (host-backed; the null backend plays nothing)
+        let audio = lua.create_table().map_err(internal)?;
+        let audio_gate = FeatureGate::new(
+            self.permissions.audio,
+            &self.capabilities,
+            capabilities::names::AUDIO,
+            "audio",
+        );
+        {
+            let backend = Arc::clone(&self.audio);
+            let handles = Rc::clone(&self.audio_handles);
+            let next = Rc::new(Cell::new(1u64));
+            let root = self.package_root.clone();
+            let gate = audio_gate;
+            audio
+                .set(
+                    "play",
+                    lua.create_function(move |lua, (name, opts): (String, Option<Table>)| {
+                        if let Some(reason) = gate.refusal() {
+                            return refused(lua, reason);
+                        }
+                        if let Err(reason) = asset_metadata(&root, true, &name) {
+                            return refused(lua, reason);
+                        }
+                        let (volume, looping) = play_options(lua, opts)?;
+                        let request = AudioRequest {
+                            name: name.clone(),
+                            volume,
+                            looping,
+                        };
+                        match backend.play(request) {
+                            Ok(handle) => {
+                                let token = next.get();
+                                next.set(token + 1);
+                                handles.borrow_mut().insert(token, handle);
+                                Ok(single_value(Value::Integer(token as i64)))
+                            }
+                            Err(error) => {
+                                refused(lua, format!("{}: {}", error.code, error.message))
+                            }
+                        }
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let backend = Arc::clone(&self.audio);
+            let handles = Rc::clone(&self.audio_handles);
+            let gate = audio_gate;
+            audio
+                .set(
+                    "stop",
+                    lua.create_function(move |lua, token: u64| {
+                        if let Some(reason) = gate.refusal() {
+                            return refused(lua, reason);
+                        }
+                        let Some(handle) = handles.borrow_mut().remove(&token) else {
+                            return refused(
+                                lua,
+                                format!("INVALID_HANDLE: no sound with handle {token}"),
+                            );
+                        };
+                        match backend.stop(handle) {
+                            Ok(()) => Ok(single_value(Value::Boolean(true))),
+                            Err(error) => {
+                                refused(lua, format!("{}: {}", error.code, error.message))
+                            }
+                        }
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let backend = Arc::clone(&self.audio);
+            let gate = audio_gate;
+            audio
+                .set(
+                    "setMasterVolume",
+                    lua.create_function(move |lua, volume: f64| {
+                        if let Some(reason) = gate.refusal() {
+                            return refused(lua, reason);
+                        }
+                        if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+                            return refused(
+                                lua,
+                                "INVALID_ARGUMENT: master volume must be between 0 and 1"
+                                    .to_owned(),
+                            );
+                        }
+                        match backend.set_master_volume(volume as f32) {
+                            Ok(()) => Ok(single_value(Value::Boolean(true))),
+                            Err(error) => {
+                                refused(lua, format!("{}: {}", error.code, error.message))
+                            }
+                        }
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let backend = Arc::clone(&self.audio);
+            audio
+                .set(
+                    "masterVolume",
+                    lua.create_function(move |_, ()| Ok(backend.master_volume() as f64))
+                        .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        root.set("Audio", audio).map_err(internal)?;
+
+        // ---- Larp.UI (prompts; the null backend draws nothing)
+        let ui = lua.create_table().map_err(internal)?;
+        let prompt_gate = FeatureGate::new(
+            self.permissions.prompts,
+            &self.capabilities,
+            capabilities::names::UI_PROMPTS,
+            "ui.prompts",
+        );
+        {
+            let backend = Arc::clone(&self.ui);
+            let prompts = Rc::clone(&self.prompts);
+            let next = Rc::new(Cell::new(1u64));
+            let gate = prompt_gate;
+            ui.set(
+                "prompt",
+                lua.create_function(move |lua, spec: Table| {
+                    if let Some(reason) = gate.refusal() {
+                        return refused(lua, reason);
+                    }
+                    let label: String = spec.get("label")?;
+                    let label = label.trim().to_owned();
+                    if label.is_empty() || label.len() > 80 {
+                        return Err(raise(
+                            lua,
+                            LarpError::invalid("prompt label must be 1..=80 characters"),
+                        ));
+                    }
+                    let distance: f64 = spec.get("distance")?;
+                    if !distance.is_finite() || !(0.0..=50.0).contains(&distance) {
+                        return Err(raise(
+                            lua,
+                            LarpError::invalid("prompt distance must be between 0 and 50"),
+                        ));
+                    }
+                    let callback: Function = spec.get("on_activate")?;
+                    let spec = PromptSpec {
+                        label,
+                        distance: distance as f32,
+                    };
+                    let handle = match backend.add_prompt(spec.clone()) {
+                        Ok(handle) => handle,
+                        Err(error) => {
+                            return refused(lua, format!("{}: {}", error.code, error.message));
+                        }
+                    };
+                    let key = lua.create_registry_value(callback)?;
+                    let token = next.get();
+                    next.set(token + 1);
+                    prompts.borrow_mut().insert(
+                        token,
+                        PromptEntry {
+                            handle,
+                            spec,
+                            callback: key,
+                        },
+                    );
+                    Ok(single_value(Value::Integer(token as i64)))
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        }
+        {
+            let backend = Arc::clone(&self.ui);
+            let prompts = Rc::clone(&self.prompts);
+            let gate = prompt_gate;
+            ui.set(
+                "removePrompt",
+                lua.create_function(move |lua, token: u64| {
+                    if let Some(reason) = gate.refusal() {
+                        return refused(lua, reason);
+                    }
+                    let Some(entry) = prompts.borrow_mut().remove(&token) else {
+                        return refused(
+                            lua,
+                            format!("INVALID_HANDLE: no prompt with handle {token}"),
+                        );
+                    };
+                    let _ = lua.remove_registry_value(entry.callback);
+                    match backend.remove_prompt(entry.handle) {
+                        Ok(()) => Ok(single_value(Value::Boolean(true))),
+                        Err(error) => refused(lua, format!("{}: {}", error.code, error.message)),
+                    }
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        }
+        {
+            let prompts = Rc::clone(&self.prompts);
+            ui.set(
+                "prompts",
+                lua.create_function(move |lua, ()| {
+                    let list = lua.create_table()?;
+                    for (index, (token, entry)) in prompts.borrow().iter().enumerate() {
+                        let item = lua.create_table()?;
+                        item.set("id", *token)?;
+                        item.set("label", entry.spec.label.as_str())?;
+                        item.set("distance", entry.spec.distance as f64)?;
+                        list.set(index + 1, item)?;
+                    }
+                    Ok(Value::Table(list))
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        }
+        root.set("UI", ui).map_err(internal)?;
+
         // ---- Larp.Config (read-only snapshot)
         let config_table = json_to_lua(lua, &config).map_err(internal)?;
         root.set("Config", config_table).map_err(internal)?;
@@ -577,6 +902,8 @@ impl ModScript {
             let counters = Rc::clone(&self.counters);
             let timers = Rc::clone(&self.timers);
             let subscriptions = Rc::clone(&self.subscriptions);
+            let sounds = Rc::clone(&self.audio_handles);
+            let prompts = Rc::clone(&self.prompts);
             let capabilities = self.capabilities.clone();
             let id = self.id.clone();
             diagnostics
@@ -590,6 +917,8 @@ impl ModScript {
                         table.set("errors", counters.borrow().errors)?;
                         table.set("timers", timers.borrow().count)?;
                         table.set("subscriptions", subscriptions.borrow().len())?;
+                        table.set("sounds", sounds.borrow().len())?;
+                        table.set("prompts", prompts.borrow().len())?;
                         let caps = lua.create_table()?;
                         for (index, name) in capabilities.iter().enumerate() {
                             caps.set(index + 1, name)?;
@@ -679,6 +1008,31 @@ impl ModScript {
         self.reset_fuel();
         let result = self.lua.load(&source).set_name(name).exec();
         result.map_err(|error| self.record_error(&error))
+    }
+
+    /// Run callbacks for prompts the host reports as activated. Returns the
+    /// number of callbacks run.
+    pub fn pump_prompts(&mut self) -> usize {
+        let activated = self.ui.take_activated();
+        let mut ran = 0;
+        for handle in activated {
+            // Find the callback while the map is borrowed, then release the
+            // borrow before calling into Lua.
+            let callback = {
+                let prompts = self.prompts.borrow();
+                prompts
+                    .values()
+                    .find(|entry| entry.handle == handle)
+                    .and_then(|entry| self.lua.registry_value::<Function>(&entry.callback).ok())
+            };
+            let Some(callback) = callback else { continue };
+            self.reset_fuel();
+            if let Err(error) = callback.call::<()>(()) {
+                self.record_error(&error);
+            }
+            ran += 1;
+        }
+        ran
     }
 
     /// Deliver queued event callbacks. Returns the number of callbacks run.
@@ -803,6 +1157,15 @@ impl ModScript {
         for (_, (handle, key)) in subscriptions {
             bus.unsubscribe(handle);
             let _ = self.lua.remove_registry_value(key);
+        }
+        let prompts = std::mem::take(&mut *self.prompts.borrow_mut());
+        for (_, entry) in prompts {
+            let _ = self.ui.remove_prompt(entry.handle);
+            let _ = self.lua.remove_registry_value(entry.callback);
+        }
+        let sounds = std::mem::take(&mut *self.audio_handles.borrow_mut());
+        for (_, handle) in sounds {
+            let _ = self.audio.stop(handle);
         }
         while self.events.try_recv().is_ok() {}
     }
@@ -1032,6 +1395,8 @@ pub struct ScriptHost {
     logger: Arc<Logger>,
     capabilities: CapabilitySet,
     lifecycle: LifecycleState,
+    audio: Arc<dyn AudioHost>,
+    ui: Arc<dyn UiHost>,
     scripts: Vec<ModScript>,
 }
 
@@ -1050,8 +1415,23 @@ impl ScriptHost {
             logger,
             capabilities,
             lifecycle: LifecycleState::HostReady,
+            audio: Arc::new(larphook_host::audio::NullAudio::new()),
+            ui: Arc::new(larphook_host::ui::NullUi::new()),
             scripts: Vec::new(),
         }
+    }
+
+    /// Replace the audio backend. The default plays nothing and records calls.
+    pub fn with_audio(mut self, audio: Arc<dyn AudioHost>) -> Self {
+        self.audio = audio;
+        self
+    }
+
+    /// Replace the prompt backend. The default draws nothing and records
+    /// prompts.
+    pub fn with_ui(mut self, ui: Arc<dyn UiHost>) -> Self {
+        self.ui = ui;
+        self
     }
 
     pub fn set_lifecycle(&mut self, state: LifecycleState) {
@@ -1072,7 +1452,7 @@ impl ScriptHost {
         id: &str,
         package_root: &Path,
         entry: &str,
-        assets: bool,
+        permissions: ModPermissions,
         limits: LuaLimits,
     ) -> LarpResult<()> {
         if self.script(id).is_some() {
@@ -1081,7 +1461,7 @@ impl ScriptHost {
                 format!("{id} is already loaded"),
             ));
         }
-        let script = self.build(id, package_root, entry, assets, limits)?;
+        let script = self.build(id, package_root, entry, permissions, limits)?;
         self.scripts.push(script);
         Ok(())
     }
@@ -1092,7 +1472,7 @@ impl ScriptHost {
         id: &str,
         package_root: &Path,
         entry: &str,
-        assets: bool,
+        permissions: ModPermissions,
         limits: LuaLimits,
     ) -> LarpResult<ModScript> {
         let data_dir = self.data_root.join(id);
@@ -1111,7 +1491,9 @@ impl ScriptHost {
             Rc::clone(&self.scheduler),
             data_dir,
             package_root.to_path_buf(),
-            assets,
+            permissions,
+            Arc::clone(&self.audio),
+            Arc::clone(&self.ui),
             config,
         )?;
         let entry_path = safe_join(package_root, entry)?;
@@ -1131,7 +1513,7 @@ impl ScriptHost {
         id: &str,
         package_root: &Path,
         entry: &str,
-        assets: bool,
+        permissions: ModPermissions,
         limits: LuaLimits,
     ) -> LarpResult<()> {
         let Some(position) = self.scripts.iter().position(|script| script.id == id) else {
@@ -1140,7 +1522,7 @@ impl ScriptHost {
                 format!("{id} is not loaded"),
             ));
         };
-        let mut fresh = self.build(id, package_root, entry, assets, limits)?;
+        let mut fresh = self.build(id, package_root, entry, permissions, limits)?;
         fresh.flush_timers();
         let mut old = std::mem::replace(&mut self.scripts[position], fresh);
         old.unload(&self.bus);
@@ -1164,6 +1546,7 @@ impl ScriptHost {
         for script in &mut self.scripts {
             script.flush_timers();
             script.pump_events();
+            script.pump_prompts();
         }
         let _ = self.scheduler.borrow_mut().tick(now_ms, budget);
         for script in &mut self.scripts {
@@ -1252,490 +1635,4 @@ fn read_package_config(root: &Path) -> Option<serde_json::Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use larphook_scheduler::SchedulerLimits;
-    use std::time::Duration;
-    use tempfile::TempDir;
-
-    struct Fixture {
-        host: ScriptHost,
-        bus: Arc<EventBus>,
-        logger: Arc<Logger>,
-        dir: TempDir,
-        package: PathBuf,
-    }
-
-    fn fixture() -> Fixture {
-        let dir = tempfile::tempdir().unwrap();
-        let package = dir.path().join("packages/example.test");
-        std::fs::create_dir_all(&package).unwrap();
-        let logger = Arc::new(Logger::new(
-            LogLevel::Trace,
-            dir.path().join("larphook.log"),
-            1 << 20,
-            1,
-        ));
-        let bus = Arc::new(EventBus::new(64));
-        let scheduler = Rc::new(RefCell::new(Scheduler::new(SchedulerLimits::default())));
-        let host = ScriptHost::new(
-            Arc::clone(&bus),
-            scheduler,
-            dir.path().join("data"),
-            Arc::clone(&logger),
-            CapabilitySet::framework(),
-        );
-        Fixture {
-            host,
-            bus,
-            logger,
-            dir,
-            package,
-        }
-    }
-
-    fn limits() -> LuaLimits {
-        LuaLimits {
-            memory_bytes: 8 * 1024 * 1024,
-            instruction_limit: 200_000,
-            maximum_timers: 4,
-            maximum_subscriptions: 4,
-        }
-    }
-
-    fn load(fixture: &mut Fixture, source: &str) -> LarpResult<()> {
-        load_with_assets(fixture, source, false)
-    }
-
-    fn load_with_assets(fixture: &mut Fixture, source: &str, assets: bool) -> LarpResult<()> {
-        std::fs::write(fixture.package.join("main.lua"), source).unwrap();
-        fixture.host.load(
-            "example.test",
-            &fixture.package,
-            "main.lua",
-            assets,
-            limits(),
-        )
-    }
-
-    #[test]
-    fn a_script_runs_and_logs() {
-        let mut fixture = fixture();
-        load(&mut fixture, "Larp.Log.info('hello from the test')").unwrap();
-        fixture.logger.flush();
-        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
-        assert!(
-            text.contains("[example.test] hello from the test"),
-            "{text}"
-        );
-    }
-
-    fn write_asset(fixture: &Fixture, name: &str, bytes: &[u8]) {
-        let path = fixture.package.join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes).unwrap();
-    }
-
-    #[test]
-    fn assets_are_refused_without_the_permission() {
-        let mut fixture = fixture();
-        write_asset(&fixture, "assets/part.bin", b"glTF");
-        load_with_assets(
-            &mut fixture,
-            r#"
-local data, why = Larp.Assets.read("assets/part.bin")
-assert(data == nil)
-Larp.Log.info("read refused: " .. tostring(why))
-local size, size_why = Larp.Assets.size("assets/part.bin")
-assert(size == nil)
-Larp.Log.info("size refused: " .. tostring(size_why))
-"#,
-            false,
-        )
-        .unwrap();
-        fixture.logger.flush();
-        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
-        assert!(text.contains("read refused: PERMISSION_DENIED"), "{text}");
-        assert!(text.contains("size refused: PERMISSION_DENIED"), "{text}");
-    }
-
-    #[test]
-    fn assets_read_returns_the_bytes_and_the_size() {
-        let mut fixture = fixture();
-        write_asset(&fixture, "assets/part.glb", b"glTF\x02\x00\x00\x00");
-        load_with_assets(
-            &mut fixture,
-            r#"
-local data, why = Larp.Assets.read("assets/part.glb")
-assert(data, why)
-assert(#data == 8)
-assert(data:sub(1, 4) == "glTF")
-local size, size_why = Larp.Assets.size("assets/part.glb")
-assert(size == 8, size_why)
-Larp.Log.info("asset bytes " .. #data .. " size " .. size)
-"#,
-            true,
-        )
-        .unwrap();
-        fixture.logger.flush();
-        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
-        assert!(text.contains("asset bytes 8 size 8"), "{text}");
-    }
-
-    #[test]
-    fn an_asset_name_cannot_leave_the_package() {
-        let mut fixture = fixture();
-        write_asset(&fixture, "assets/part.bin", b"ok");
-        load_with_assets(
-            &mut fixture,
-            r#"
-local escapes = {
-    "../../etc/passwd",
-    "/etc/passwd",
-    "assets/../../outside.bin",
-    "C:/Windows/win.ini",
-    "assets\\part.bin",
-}
-for _, name in ipairs(escapes) do
-    local data, why = Larp.Assets.read(name)
-    assert(data == nil, name)
-    assert(type(why) == "string" and #why > 0, name)
-    Larp.Log.info("refused " .. name .. ": " .. why)
-end
-"#,
-            true,
-        )
-        .unwrap();
-        fixture.logger.flush();
-        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
-        assert!(text.contains("path traversal refused"), "{text}");
-        assert!(text.contains("absolute path refused"), "{text}");
-        assert!(text.contains("backslash in path refused"), "{text}");
-    }
-
-    #[test]
-    fn a_missing_asset_gives_a_clean_error() {
-        let mut fixture = fixture();
-        load_with_assets(
-            &mut fixture,
-            r#"
-local data, why = Larp.Assets.read("assets/none.glb")
-assert(data == nil)
-Larp.Log.info("missing: " .. tostring(why))
-"#,
-            true,
-        )
-        .unwrap();
-        fixture.logger.flush();
-        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
-        assert!(
-            text.contains("missing: NOT_FOUND: no asset assets/none.glb"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn the_sandbox_removes_dangerous_globals() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            assert(io == nil)
-            assert(package == nil)
-            assert(debug == nil)
-            assert(dofile == nil)
-            assert(loadfile == nil)
-            assert(require == nil)
-            assert(os.execute == nil)
-            assert(os.remove == nil)
-            assert(os.getenv == nil)
-            assert(type(os.time()) == "number")
-            "#,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn an_infinite_loop_is_interrupted() {
-        let mut fixture = fixture();
-        let error = load(&mut fixture, "while true do end").unwrap_err();
-        assert_eq!(error.code, ErrorCode::LimitExceeded, "{error}");
-        assert!(
-            error.message.contains("instruction budget"),
-            "{}",
-            error.message
-        );
-    }
-
-    #[test]
-    fn a_memory_hog_is_stopped_by_a_limit() {
-        let mut fixture = fixture();
-        let error = load(&mut fixture, "local t = {} for i = 1, 1e7 do t[i] = i end").unwrap_err();
-        assert_eq!(error.code, ErrorCode::LimitExceeded, "{error}");
-    }
-
-    #[test]
-    fn timers_run_once_and_leave_no_state() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            fired = 0
-            id = Larp.Timer.after(10, function() fired = fired + 1 end)
-            assert(type(id) == "number")
-            "#,
-        )
-        .unwrap();
-        assert_eq!(fixture.host.total_timers(), 1);
-        fixture.host.pump(10, Duration::from_millis(50));
-        assert_eq!(fixture.host.total_timers(), 0);
-        let script = fixture.host.script("example.test").unwrap();
-        assert_eq!(script.active_timers(), 0);
-    }
-
-    #[test]
-    fn a_repeating_timer_stays_and_can_be_cancelled() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            token = Larp.Timer.every(5, function() end)
-            "#,
-        )
-        .unwrap();
-        fixture.host.pump(5, Duration::from_millis(50));
-        assert_eq!(fixture.host.total_timers(), 1);
-        std::fs::write(
-            fixture.package.join("cancel.lua"),
-            "Larp.Timer.cancel(token)",
-        )
-        .unwrap();
-        let script = fixture.host.scripts()[0].id.clone();
-        let _ = script;
-        fixture.host.unload("example.test");
-        assert_eq!(fixture.host.total_timers(), 0);
-    }
-
-    #[test]
-    fn the_timer_limit_is_enforced_per_mod() {
-        let mut fixture = fixture();
-        let error = load(
-            &mut fixture,
-            "for i = 1, 10 do Larp.Timer.after(1000, function() end) end",
-        )
-        .unwrap_err();
-        assert_eq!(error.code, ErrorCode::LimitExceeded, "{error}");
-    }
-
-    #[test]
-    fn storage_round_trips_and_refuses_bad_keys() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            assert(Larp.Storage.set("settings", "value") == true)
-            assert(Larp.Storage.get("settings") == "value")
-            assert(Larp.Storage.get("absent") == nil)
-            "#,
-        )
-        .unwrap();
-        fixture.host.unload("example.test");
-        let error = load(&mut fixture, "Larp.Storage.get('../escape')").unwrap_err();
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{error}");
-    }
-
-    #[test]
-    fn events_reach_lua_callbacks() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            seen = nil
-            Larp.Events.on("mod.enabled", function(payload) seen = payload.id end)
-            "#,
-        )
-        .unwrap();
-        fixture
-            .bus
-            .dispatch(larphook_events::Event::with_payload(
-                "mod.enabled",
-                json!({"id": "example.test"}),
-            ))
-            .unwrap();
-        fixture.host.pump(0, Duration::from_millis(10));
-        let script = fixture.host.script("example.test").unwrap();
-        assert_eq!(script.subscriptions(), 1);
-        assert_eq!(script.errors(), 0);
-    }
-
-    #[test]
-    fn unloading_removes_timers_and_subscriptions() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            Larp.Timer.every(100, function() end)
-            Larp.Events.on("mod.error", function() end)
-            "#,
-        )
-        .unwrap();
-        assert_eq!(fixture.bus.subscriber_count(None), 1);
-        assert!(fixture.host.unload("example.test"));
-        assert_eq!(fixture.bus.subscriber_count(None), 0);
-        assert_eq!(fixture.host.total_timers(), 0);
-    }
-
-    #[test]
-    fn an_unload_callback_runs_when_the_script_unloads() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            Larp.OnUnload(function() Larp.Storage.set("bye", "yes") end)
-            Larp.Timer.every(100, function() end)
-            "#,
-        )
-        .unwrap();
-        assert!(fixture.host.unload("example.test"));
-        assert_eq!(fixture.host.total_timers(), 0);
-        let path = fixture.dir.path().join("data/example.test/bye");
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "yes");
-    }
-
-    #[test]
-    fn reload_runs_the_unload_callback() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"Larp.OnUnload(function() Larp.Log.info("cleanup ran") end)"#,
-        )
-        .unwrap();
-        let package = fixture.package.clone();
-        fixture
-            .host
-            .reload("example.test", &package, "main.lua", false, limits())
-            .unwrap();
-        fixture.logger.flush();
-        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
-        assert_eq!(text.matches("cleanup ran").count(), 1, "{text}");
-    }
-
-    #[test]
-    fn a_failing_unload_callback_does_not_block_unload() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            Larp.OnUnload(function() error("boom") end)
-            Larp.Timer.every(50, function() end)
-            "#,
-        )
-        .unwrap();
-        assert!(fixture.host.unload("example.test"));
-        assert_eq!(fixture.host.total_timers(), 0);
-        fixture.logger.flush();
-        let text = std::fs::read_to_string(fixture.logger.path()).unwrap();
-        assert!(text.contains("unload callback failed"), "{text}");
-    }
-
-    #[test]
-    fn mods_are_isolated_from_each_other() {
-        let mut fixture = fixture();
-        load(&mut fixture, "secret = 42").unwrap();
-        let other = fixture.dir.path().join("packages/example.other");
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(other.join("main.lua"), "assert(secret == nil)").unwrap();
-        fixture
-            .host
-            .load("example.other", &other, "main.lua", false, limits())
-            .unwrap();
-    }
-
-    #[test]
-    fn reload_replaces_callbacks_without_duplicates() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            Larp.Events.on("mod.enabled", function() end)
-            Larp.Timer.every(1000, function() end)
-            "#,
-        )
-        .unwrap();
-        assert_eq!(fixture.bus.subscriber_count(None), 1);
-        assert_eq!(fixture.host.total_timers(), 1);
-        std::fs::write(
-            fixture.package.join("main.lua"),
-            "Larp.Timer.every(2000, function() end)",
-        )
-        .unwrap();
-        fixture
-            .host
-            .reload(
-                "example.test",
-                &fixture.package,
-                "main.lua",
-                false,
-                limits(),
-            )
-            .unwrap();
-        assert_eq!(
-            fixture.bus.subscriber_count(None),
-            0,
-            "old subscription must be removed"
-        );
-        assert_eq!(fixture.host.total_timers(), 1, "exactly one new timer");
-    }
-
-    #[test]
-    fn a_failed_reload_keeps_the_running_script() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            Larp.Events.on("mod.enabled", function() end)
-            "#,
-        )
-        .unwrap();
-        std::fs::write(fixture.package.join("main.lua"), "this is not lua").unwrap();
-        let error = fixture
-            .host
-            .reload(
-                "example.test",
-                &fixture.package,
-                "main.lua",
-                false,
-                limits(),
-            )
-            .unwrap_err();
-        assert_eq!(error.code, ErrorCode::ManifestInvalid, "{error}");
-        assert_eq!(
-            fixture.bus.subscriber_count(None),
-            1,
-            "the old script keeps its subscription"
-        );
-        assert_eq!(fixture.host.scripts().len(), 1);
-    }
-
-    #[test]
-    fn capabilities_are_reported_honestly() {
-        let mut fixture = fixture();
-        load(
-            &mut fixture,
-            r#"
-            assert(Larp.System.hasCapability("lua"))
-            assert(Larp.System.hasCapability("timers"))
-            assert(not Larp.System.hasCapability("player.position"))
-            assert(Larp.System.lifecycle() == "host_ready")
-            "#,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn an_api_error_keeps_its_code() {
-        let mut fixture = fixture();
-        let error = load(&mut fixture, "Larp.Timer.every(0, function() end)").unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidArgument, "{error}");
-    }
-}
+mod tests;
