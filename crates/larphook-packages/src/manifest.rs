@@ -27,6 +27,11 @@ pub struct Permissions {
     pub network: bool,
     /// Read-only access to files the package ships, through `Larp.Assets`.
     pub assets: bool,
+    /// Play sounds through `Larp.Audio`.
+    pub audio: bool,
+    /// Register interaction prompts through `Larp.UI`.
+    #[serde(rename = "ui.prompts")]
+    pub ui_prompts: bool,
 }
 
 impl Default for Permissions {
@@ -37,6 +42,8 @@ impl Default for Permissions {
             ui: false,
             network: false,
             assets: false,
+            audio: false,
+            ui_prompts: false,
         }
     }
 }
@@ -346,6 +353,20 @@ network = false
         let error = manifest.check_permissions(false, false).unwrap_err();
         assert_eq!(error.code, ErrorCode::PermissionDenied);
         manifest.check_permissions(true, false).unwrap();
+    }
+
+    #[test]
+    fn audio_and_prompts_default_to_off() {
+        let manifest = ModManifest::parse(VALID).unwrap();
+        assert!(!manifest.permissions.audio);
+        assert!(!manifest.permissions.ui_prompts);
+    }
+
+    #[test]
+    fn ui_prompts_uses_a_dotted_key() {
+        let text = VALID.replace("[permissions]", "[permissions]\n\"ui.prompts\" = true");
+        let manifest = ModManifest::parse(&text).unwrap();
+        assert!(manifest.permissions.ui_prompts);
     }
 
     #[test]
