@@ -12,40 +12,9 @@ believe any claim about the game.
 
 ## The Bolt-On mod
 
-`examples/bolt-on` is a gun-attachments mod for LarpCity. It adds 47 parts in
-9 slots: muzzle, barrel, optic, underbarrel, magazine, stock, ammo, charm and
-paint. Each part changes the gun's stats and has a trade-off. The mod logs the
-plan, the change for each part, and the net change against the stock gun.
-
-The mod is Lua and runs in the LarpHook sandbox. It is not tested in the game.
-
-### Open the loadout editor
-
-1. Open `tools/bolt-on-gui/bolt-on-editor.html` in a browser. It is one file
-   with everything inside, so it needs no server.
-2. Pick a gun family, then one part per slot.
-3. Press **Export config.toml**.
-4. Put the file at `Larp\mods\LarpHook\packages\bolt-on\config.toml`.
-
-### Rebuild the models
-
-1. Install Blender 5.3.
-2. Build the models and the sheet pictures:
-
-   ```text
-   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python tools/bolt-on-models/build_models.py
-   ```
-
-3. Make the small pictures for the editor:
-
-   ```text
-   "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python tools/bolt-on-models/make_thumbs.py
-   py -3 tools/bolt-on-gui/make_thumbs.py
-   node tools/bolt-on-gui/build.js
-   ```
-
-The models are primitives on proxy guns. The repo has no real gun meshes, so
-the fit is geometric only.
+The gun-attachments mod, its loadout editor and its Blender models now live
+in their own repository: `heylyfe/larphook-bolt-on`. This repository is the
+loader only. The small samples in `examples/` stay here for tests.
 
 ## What works today
 

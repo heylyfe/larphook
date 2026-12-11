@@ -603,9 +603,9 @@ mod tests {
     fn package_folder_uses_the_manifest_id() {
         let root = scratch("find");
         let layout = Layout::new(&root);
-        install(&layout, "bolt-on", "larp.bolt-on");
-        let (path, on) = package_folder(&layout, "larp.bolt-on").unwrap();
-        assert_eq!(path, layout.packages_dir().join("bolt-on"));
+        install(&layout, "camera-tools", "larp.camera-tools");
+        let (path, on) = package_folder(&layout, "larp.camera-tools").unwrap();
+        assert_eq!(path, layout.packages_dir().join("camera-tools"));
         assert!(on);
         let _ = fs::remove_dir_all(&root);
     }
@@ -614,9 +614,9 @@ mod tests {
     fn package_folder_sees_a_disabled_folder() {
         let root = scratch("disabled");
         let layout = Layout::new(&root);
-        install(&layout, ".disabled-bolt-on", "larp.bolt-on");
-        let (path, on) = package_folder(&layout, "larp.bolt-on").unwrap();
-        assert_eq!(path, layout.packages_dir().join(".disabled-bolt-on"));
+        install(&layout, ".disabled-camera-tools", "larp.camera-tools");
+        let (path, on) = package_folder(&layout, "larp.camera-tools").unwrap();
+        assert_eq!(path, layout.packages_dir().join(".disabled-camera-tools"));
         assert!(!on);
         let _ = fs::remove_dir_all(&root);
     }
@@ -625,7 +625,7 @@ mod tests {
     fn package_folder_reports_an_unknown_id() {
         let root = scratch("unknown");
         let layout = Layout::new(&root);
-        install(&layout, "bolt-on", "larp.bolt-on");
+        install(&layout, "camera-tools", "larp.camera-tools");
         let error = package_folder(&layout, "larp.nope").unwrap_err();
         assert!(error.to_string().contains("no package folder"), "{error}");
         let _ = fs::remove_dir_all(&root);

@@ -2,7 +2,6 @@
 //! changes, the runtime reloads that mod, so new values take effect without a
 //! restart. Outside development mode the watch does nothing.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,18 +21,6 @@ fn build_info() -> BuildInfo {
         larphook_version: env!("CARGO_PKG_VERSION").to_owned(),
         adapter_version: env!("CARGO_PKG_VERSION").to_owned(),
         capabilities: CapabilitySet::framework(),
-    }
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
     }
 }
 
@@ -156,33 +143,4 @@ fn development_mode_off_ignores_the_config_watch() {
     assert_eq!(log.matches("plan rifle").count(), 1, "{log}");
     assert!(!log.contains("plan smg"), "{log}");
     assert!(!log.contains("config.toml changed"), "{log}");
-}
-
-/// The whole point for Bolt-On: edit the file, see the new plan, and the old
-/// plan's guns go back to stock through the unload callback.
-#[test]
-fn a_bolt_on_config_edit_logs_the_new_plan() {
-    let (_dir, layout) = layout_with_config(true);
-    let package = layout.packages_dir().join("bolt-on");
-    copy_dir(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bolt-on"),
-        &package,
-    );
-    let mut runtime = run(layout.clone());
-
-    runtime.tick(0);
-    wait_for_poll();
-    std::fs::write(package.join("config.toml"), "family = \"smg\"\n").unwrap();
-    wait_for_poll();
-    runtime.tick(1000);
-    runtime.shutdown();
-
-    let log = std::fs::read_to_string(layout.log_path()).unwrap();
-    assert!(log.contains("config loadout rifle:"), "{log}");
-    assert!(log.contains("config loadout smg:"), "{log}");
-    assert_eq!(
-        log.matches("config.toml changed, reloaded").count(),
-        1,
-        "{log}"
-    );
 }

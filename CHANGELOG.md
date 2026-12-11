@@ -7,22 +7,17 @@
 - Config watch in development mode: a changed `config.toml` reloads that mod
   within about 250 ms, so `Larp.Config` edits apply without a restart. The bytes
   are compared, so an unchanged save does nothing.
-- Bolt-On models: a Blender 5.3 script builds 47 attachment models with a
-  shared M1913 mount, six proxy guns, 47 GLB files and 54 renders. Geometric
-  only; no real gun meshes exist in this repo.
-- Bolt-On loadout editor: one offline HTML file with the full catalogue, live
-  stats, per-part change lines, the net line, conflict checks and `config.toml`
-  export. Not an in-game menu; LarpHook has no render or input hook.
-- `the_gui_catalogue_matches_the_mod` fails when the editor's catalogue copy
-  drifts from `main.lua`.
-- Bolt-On example mod: after the plan line it logs one line per fitted part
-  with that part's change against the stock gun, then one net line for the whole
-  loadout. The text sheet shows the same lines. The numbers are still a plan
-  only; the applier stays `UNSUPPORTED`.
 - `Larp.OnUnload(callback)`: one cleanup callback per mod. It runs at a hot
   reload, a quarantine unload and a clean exit, before the mod's timers and
   subscriptions are removed. A failing callback is logged and does not stop the
   unload.
+
+### Changed
+
+- The Bolt-On mod, its loadout editor and its Blender models moved to the
+  `heylyfe/larphook-bolt-on` repository. This repository is the loader only.
+  `crates/larphook-runtime/tests/sample_mod.rs` now covers package loading with
+  the shipped `hello-world` and `camera-tools` samples.
 
 ### Fixed
 
