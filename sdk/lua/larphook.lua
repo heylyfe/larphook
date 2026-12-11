@@ -29,6 +29,31 @@
 ---@field get fun(key: string): string|nil
 ---@field remove fun(key: string): boolean
 
+---@class LarpAssets
+---@field read fun(name: string): string|nil, string|nil
+---@field size fun(name: string): integer|nil, string|nil
+
+---@class LarpAudio
+---@field play fun(name: string, opts: table|nil): integer|nil, string|nil
+---@field stop fun(handle: integer): boolean|nil, string|nil
+---@field setMasterVolume fun(volume: number): boolean|nil, string|nil
+---@field masterVolume fun(): number
+
+---@class LarpPromptSpec
+---@field label string
+---@field distance number
+---@field on_activate fun()
+
+---@class LarpPrompt
+---@field id integer
+---@field label string
+---@field distance number
+
+---@class LarpUI
+---@field prompt fun(spec: LarpPromptSpec): integer|nil, string|nil
+---@field removePrompt fun(id: integer): boolean|nil, string|nil
+---@field prompts fun(): LarpPrompt[]
+
 ---@class LarpDiagnostics
 ---@field info fun(): table
 
@@ -42,6 +67,9 @@
 ---@field OnUnload fun(callback: fun())
 ---@field Timer LarpTimer
 ---@field Storage LarpStorage
+---@field Assets LarpAssets
+---@field Audio LarpAudio
+---@field UI LarpUI
 ---@field Diagnostics LarpDiagnostics
 ---@field Config table
 

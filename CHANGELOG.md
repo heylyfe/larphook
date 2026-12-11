@@ -4,6 +4,19 @@
 
 ### Added
 
+- `Larp.Audio`: `play(name, opts)`, `stop(handle)`, `setMasterVolume(volume)` and
+  `masterVolume()`. It needs `audio = true` in `mod.toml` (default off) and the
+  `audio` capability, and it reuses the `Larp.Assets` name rules. A new
+  `larphook_host::AudioHost` trait backs it; the only backend is `NullAudio`,
+  which plays nothing and records calls. Real playback needs a game host.
+- `Larp.UI.prompt`, `Larp.UI.prompts` and `Larp.UI.removePrompt`: interaction
+  prompts with a label, a distance and an `on_activate` callback. They need
+  `"ui.prompts" = true` in `mod.toml` (default off) and the `ui.prompts`
+  capability. `larphook_host::UiHost` backs it; the only backend is `NullUi`,
+  which draws nothing and records prompts. Activation callbacks run in the
+  sandbox, and unloading a mod removes its prompts.
+- `docs/MOD_LOADER_ROADMAP.md`: every loader job, its state, the files it
+  touches and whether it needs the game.
 - `Larp.Assets`: `read(name)` and `size(name)` read a file the package ships,
   such as a `.glb` model. It needs `assets = true` in `mod.toml` and is off by
   default. Names resolve with `safe_join`, so `..`, absolute paths, drive
