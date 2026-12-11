@@ -236,6 +236,34 @@ vehicle_management = false
     }
 
     #[test]
+    fn a_manifest_cannot_add_a_capability_the_host_does_not_claim() {
+        let text = MANIFEST.replace(
+            "vehicle_management = false",
+            "vehicle_management = false\n\"ui.overlay\" = true",
+        );
+        let manifest = CompatibilityManifest::parse(&text).unwrap();
+        let report = manifest.check(&info("v1.3.1-amd-rc.4", "abc123"));
+        assert_eq!(report.status, CompatibilityStatus::Verified);
+        assert!(
+            !report.capabilities.has("ui.overlay"),
+            "the host does not claim it"
+        );
+    }
+
+    #[test]
+    fn a_manifest_keeps_a_capability_the_host_claims() {
+        let text = MANIFEST.replace(
+            "vehicle_management = false",
+            "vehicle_management = false\n\"ui.overlay\" = true",
+        );
+        let manifest = CompatibilityManifest::parse(&text).unwrap();
+        let mut host = info("v1.3.1-amd-rc.4", "abc123");
+        host.capabilities.insert("ui.overlay");
+        let report = manifest.check(&host);
+        assert!(report.capabilities.has("ui.overlay"));
+    }
+
+    #[test]
     fn newer_schema_is_refused() {
         let text = MANIFEST.replace("schema_version = 1", "schema_version = 5");
         assert_eq!(
