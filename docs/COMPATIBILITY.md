@@ -23,6 +23,8 @@ Target: LarpCity `v1.3.1-amd-rc.4`, commit
 | In-game overlay | Not implemented | No verified render hook |
 | Player / world / entity / camera | Blocked by upstream | No mod-facing interface |
 | FPS and frame metrics | Blocked by upstream | No frame callback |
+| Audio | API and null backend implemented and tested; no sound is played | No audio hook; `larphook_host::NullAudio` records calls |
+| Interaction prompts | Registry implemented and tested; nothing is drawn | No draw hook; `larphook_host::NullUi` records prompts |
 | Input hooks | Blocked by upstream | No input interface |
 | Network access | Not implemented | Refused by design |
 | File watcher | Not implemented | Marker-file reload instead |

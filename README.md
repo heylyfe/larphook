@@ -30,6 +30,8 @@ loader only. The small samples in `examples/` stay here for tests.
 | Native C ABI v1 and SDK headers | Implemented; layout checked against the C header |
 | Native package init/shutdown (`security.allow_native_packages`) | Lifecycle tested with a mock loader; Windows loader ran on Windows x64 with the example DLL; in-game load not tested |
 | CLI: doctor, mods, pack, install, create | Implemented; smoke tested |
+| Audio (`Larp.Audio`) | API and recording null backend implemented, unit tested; no sound is played (no game audio hook) |
+| Interaction prompts (`Larp.UI`) | Registry and recording null backend implemented, unit tested; nothing is drawn (no game draw hook) |
 | In-game overlay / UI | Not implemented: no verified render hook |
 | Player, camera, world, entity APIs | Blocked: no verified game interface |
 
@@ -79,6 +81,7 @@ required. On Linux (no game) the same commands build and test every crate.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, threads, startup sequence
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md): Lua API and C ABI
 - [docs/MOD_AUTHOR_GUIDE.md](docs/MOD_AUTHOR_GUIDE.md): package format and examples
+- [docs/MOD_LOADER_ROADMAP.md](docs/MOD_LOADER_ROADMAP.md): every loader job, done, missing or blocked
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md): what is real, blocked or missing
 - [docs/GAME_SUPPORT_CHECKLIST.md](docs/GAME_SUPPORT_CHECKLIST.md): what a game build needs before it is supported
 - [docs/SECURITY.md](docs/SECURITY.md): trust model and limits

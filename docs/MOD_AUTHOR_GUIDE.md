@@ -47,6 +47,8 @@ input = false
 ui = false
 network = false
 assets = false
+audio = false
+"ui.prompts" = false
 ```
 
 Rules:
@@ -70,6 +72,11 @@ Rules:
 - `assets = true` lets the mod read files it ships, through `Larp.Assets`. It
   is off by default. Names are relative to the package folder and cannot leave
   it. Reading a file does not draw it: there is no model or render API yet.
+- `audio = true` lets the mod call `Larp.Audio`. It is off by default. The only
+  backend today records calls and plays nothing; the game has no audio hook.
+- `"ui.prompts" = true` lets the mod register interaction prompts through
+  `Larp.UI`. It is off by default. Nothing is drawn yet; the game has no draw
+  hook. Unloading the mod removes its prompts.
 
 ## Lifecycle
 
