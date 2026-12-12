@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod doctor;
+mod ls;
 mod mock;
 mod run;
 
@@ -122,6 +123,15 @@ enum Command {
     Mods(ModsCommand),
     #[command(subcommand)]
     Create(CreateCommand),
+    /// Show every package, its signature and permissions, and why it would not load.
+    Ls {
+        /// The Larp folder that contains `mods`. Defaults to `--root`.
+        #[arg(value_name = "ROOT")]
+        path: Option<PathBuf>,
+        /// Print JSON with a fixed shape, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
     /// Write a diagnostic ZIP next to the logs.
     ExportDiagnostics,
 }
@@ -252,6 +262,12 @@ fn main() -> ExitCode {
                 log,
                 frames_log,
                 event,
+            });
+        }
+        Command::Ls { path, json } => {
+            return ls::run(ls::Options {
+                root: path.unwrap_or_else(|| cli.root.clone()),
+                json,
             });
         }
         Command::New { id, dir } => new_mod(&layout, &id, &dir),

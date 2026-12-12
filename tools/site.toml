@@ -48,6 +48,10 @@ name = "Several mods at once"
 detail = "The loader runs more than one mod, in a fixed order, in isolation."
 
 [[works]]
+name = "See what is installed"
+detail = "larphook-cli ls prints every package in a folder and one plain sentence for each one that would not load, without running it."
+
+[[works]]
 name = "Diagnostics"
 detail = "Larp.Diagnostics and the log show counts, and one line for each problem."
 

@@ -217,6 +217,28 @@ the code is safe.
 A user can set `signature = "warn"` or `"require"` in `compatibility.toml`.
 `require` refuses an unsigned package, an unknown key and a changed file.
 
+## Check your package before you ship
+
+`larphook-cli ls` reads every package in a Larp folder and says what each one
+asks for and whether it would load now:
+
+```text
+larphook-cli ls C:\Larp
+larphook-cli ls C:\Larp --json
+```
+
+For each package it prints the id, the name, the version, the loader API range
+that the mod asks for, the state of its signature, the permissions and whether
+it would load now. When it would not, one plain sentence says why: a signature
+the policy refuses, a missing permission, a package that fails a check, or a
+folder that is not a mod. A package that cannot be read at all is listed with
+its folder name and the reason, and the rest still print.
+
+`ls` is read only: it writes nothing and runs no mod script. The packages print
+in name order, and the run ends with one line of counts. The exit code is 0
+when every package would load and 2 when at least one would not, so a build
+script can use it as a check. `--json` prints the same data with a fixed shape.
+
 ## What cannot be done yet
 
 The game does not allow these, and no API pretends otherwise:
