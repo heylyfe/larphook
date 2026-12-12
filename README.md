@@ -33,7 +33,8 @@ loader only. The small samples in `examples/` stay here for tests.
 | Native plugin panic guard | Implemented, unit tested; catches panics only, a hard fault still ends the process |
 | Native C ABI v1 and SDK headers | Implemented; layout checked against the C header |
 | Native package init/shutdown (`security.allow_native_packages`) | Lifecycle tested with a mock loader; Windows loader ran on Windows x64 with the example DLL; in-game load not tested |
-| CLI: doctor, logs, mods, pack, install, create, new, verify-executable | Implemented; smoke tested |
+| CLI: doctor, logs, mods, pack, install, create, new, run, verify-executable | Implemented; smoke tested |
+| Headless mod runner (`larphook-cli run`, fast deterministic clock) | Implemented, integration tested; no game hooks, null backends |
 | Mod scaffold (`larphook-cli new`) | Implemented, unit tested; the result packs, signs, loads and unloads |
 | Audio (`Larp.Audio`) | API and recording null backend implemented, unit tested; no sound is played (no game audio hook) |
 | Interaction prompts (`Larp.UI`) | Registry and recording null backend implemented, unit tested; nothing is drawn (no game draw hook) |

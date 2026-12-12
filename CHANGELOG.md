@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.0 — 2026-12-12
+
+### Added
+
+- `larphook-cli run --root <folder> [--mod <id>] [--seconds <n>]
+  [--event <name> [--payload <json>]] [--reload <file>]`: a headless host that
+  uses the real load path and the null backends. It accepts one mod folder, a
+  folder of mods or a Larp folder, copies the mods into a temporary layout so
+  nothing in the source is touched, and prints one line per load, event, log
+  line, refusal and unload. Exit codes: 0 clean, 1 a mod was refused, 2 a Lua
+  error, 3 a panic was caught.
+- The headless clock is deterministic: `Runtime::tick` already takes the time
+  from its caller, so `run` adds 100 ms of mod time per step and runs the steps
+  back to back. A 5 second timer fires many times in a moment, no wall clock is
+  read for mod time, log timestamps are dropped and the temporary path is
+  replaced by `.`, so two identical runs print identical lines. The output says
+  the clock is fast.
+- `--simulate-panic <id>` loads a stand-in native plugin that panics in
+  `LarpHook_PluginInit`, so the panic guard and exit code 3 can be checked on
+  any platform without a Windows build.
+- `docs/TESTING_YOUR_MOD.md`: how to run a mod folder, every exit code, how to
+  fire an event, how to try hot reload, and what only the game can show.
+
+### Changed
+
+- Workspace version 0.4.0, because `run` is a new command.
+
 ## 0.3.0 — 2026-12-12
 
 ### Added

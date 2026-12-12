@@ -7,7 +7,7 @@ Date: 2026-12-12. Environment: Linux x64 container (Intel Xeon Platinum 8488C,
 
 ```text
 cargo test --workspace
-253 passed, 0 failed (9 ignored benchmarks)
+260 passed, 0 failed (9 ignored benchmarks)
 ```
 
 | Crate | Tests |
@@ -30,7 +30,8 @@ cargo test --workspace
 | `larphook-runtime` (readable refusals) | 6 |
 | `larphook-runtime` (`samples/` load, reload, unload) | 4 |
 | `larphook-runtime` (hot reload: swap, storage, refused versions) | 5 |
-| `larphook-cli` | 12 |
+| `larphook-cli` (unit) | 12 |
+| `larphook-cli` (run: sample mod, event, refusal, Lua error, panic, reload, identical runs) | 7 |
 | `larphook-cli` (scaffold: `new` → pack → sign → load → run → unload) | 1 |
 | C ABI layout (C, gcc) | 1 program |
 
@@ -59,7 +60,12 @@ past a small cap, then check the number of files and that a cap set after the
 logger starts is used. Native guard tests show a
 panicking init caught and logged once, a second call refused without running
 the plugin again, and the other native and Lua mods still loading, running and
-shutting down. Refusal tests cover a broken `mod.toml`, an unsigned package
+shutting down. Headless `run` tests load a real sample mod and see three
+timer ticks inside one second of real time, fire an event with a JSON payload,
+and check exit 1 for a broken manifest, exit 2 for a Lua error, exit 3 for a
+simulated native panic with the other mod unloading, exactly one reload line
+for `--reload`, and identical lines from two identical runs. Refusal tests
+cover a broken `mod.toml`, an unsigned package
 under `require`, a changed signature, a refused network permission, a missing
 dependency and a missing entry, and assert that each sentence names the mod and
 says `To fix:`. Sample tests load each package in `samples/`, run it, reload it
@@ -88,13 +94,14 @@ is skipped when `LARPHOOK_TEST_NATIVE_DLL` is unset.
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` | 253 pass |
+| `cargo test --workspace` | 260 pass |
 | `cargo test --workspace` (Windows x64, `LARPHOOK_TEST_NATIVE_DLL` set) | Pass in the Windows CI job |
 | `cargo build -p larphook-dll` (Linux cdylib) | Pass |
 | `cargo check -p larphook-win --target x86_64-pc-windows-msvc` | Pass |
 | `gcc -std=c11 tests/abi/abi_layout.c` | Pass (32-byte struct, expected offsets) |
 | CLI smoke test (doctor/create/list/validate/pack/install/disable/enable/rollback) | Pass |
 | `larphook-cli --root <fixture> logs --tail 2` | Pass; printed the last lines and the older file path |
+| `larphook-cli run --root samples/event-loop --seconds 3` | Pass; 3 ticks, unload, exit 0 |
 | Doctor on a fresh install layout | Correct: only the missing Windows DLL is reported |
 | Doctor log line on a fixture install | Correct: path, size, 4 MiB cap and 3 old files reported |
 | `cargo build --release -p larphook-dll` (Windows x64, MSVC) | Pass; exports `LarpHook_GetAPI` |
@@ -117,8 +124,6 @@ x86_64-pc-windows-msvc` still stops in `mlua`'s bundled Lua C sources: no
 ## Benchmarks
 
 Release build, this container, framework only. These are not game measurements.
-The full table, with what each number includes, is in
-[docs/PERFORMANCE.md](PERFORMANCE.md).
 
 | Measurement | Result |
 |---|---|

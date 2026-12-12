@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod doctor;
+mod run;
 
 use clap::{Parser, Subcommand};
 use larphook_core::paths::{Layout, validate_mod_id};
@@ -48,6 +49,27 @@ enum Command {
         /// How many lines of the newest log to print.
         #[arg(long, default_value_t = 50)]
         tail: usize,
+    },
+    /// Run mods headlessly, with the null backends and a fast clock. No game.
+    Run {
+        /// Load only this mod id.
+        #[arg(long)]
+        r#mod: Option<String>,
+        /// How many seconds of fast mod time to run.
+        #[arg(long, default_value_t = 10)]
+        seconds: u64,
+        /// Fire this event after the mods load.
+        #[arg(long)]
+        event: Option<String>,
+        /// JSON payload for --event.
+        #[arg(long)]
+        payload: Option<String>,
+        /// Touch this file mid-run to prove hot reload.
+        #[arg(long)]
+        reload: Option<PathBuf>,
+        /// Load this mod with a stand-in native plugin that panics.
+        #[arg(long)]
+        simulate_panic: Option<String>,
     },
     /// Write a ready Lua mod from a template. Never overwrites a file.
     New {
@@ -146,6 +168,26 @@ fn main() -> ExitCode {
         }
         Command::VerifyExecutable => verify_executable(&layout),
         Command::Logs { tail } => logs(&layout, tail),
+        Command::Run {
+            r#mod,
+            seconds,
+            event,
+            payload,
+            reload,
+            simulate_panic,
+        } => {
+            return run::run(
+                &cli.root,
+                run::RunOptions {
+                    only: r#mod,
+                    seconds,
+                    event,
+                    payload,
+                    reload,
+                    simulate_panic,
+                },
+            );
+        }
         Command::New { id, dir } => new_mod(&layout, &id, &dir),
         Command::Mods(command) => mods(&layout, command),
         Command::Create(command) => create(command),
