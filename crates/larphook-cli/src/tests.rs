@@ -1,4 +1,4 @@
-//! CLI tests for the package helpers and `verify-executable`.
+//! CLI tests for the package helpers, `new` and `verify-executable`.
 
 use super::*;
 fn scratch(name: &str) -> PathBuf {
@@ -59,6 +59,53 @@ fn package_folder_sees_a_disabled_folder() {
     let (path, on) = package_folder(&layout, "larp.camera-tools").unwrap();
     assert_eq!(path, layout.packages_dir().join(".disabled-camera-tools"));
     assert!(!on);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn new_writes_a_mod_that_is_ready_to_run_and_never_overwrites_it() {
+    let root = scratch("new");
+    let layout = Layout::new(&root);
+    layout.ensure_dirs().unwrap();
+    let out = root.join("out");
+    new_mod(&layout, "example.hud", &out).unwrap();
+    let target = out.join("example.hud");
+    for file in ["mod.toml", "main.lua", "README.md"] {
+        assert!(target.join(file).is_file(), "{file} is missing");
+    }
+    let manifest = ModManifest::load(&target.join("mod.toml")).unwrap();
+    manifest.check_permissions(true, true).unwrap();
+    assert_eq!(manifest.id(), "example.hud");
+    let script = fs::read_to_string(target.join("main.lua")).unwrap();
+    assert!(script.contains("Larp.Events.on"), "{script}");
+    assert!(script.contains("Larp.Timer.every"), "{script}");
+    assert!(script.contains("Larp.OnUnload"), "{script}");
+    let readme = fs::read_to_string(target.join("README.md")).unwrap();
+    assert!(readme.contains("## Tests"), "{readme}");
+
+    // A second run refuses the folder it just filled and leaves the edit alone.
+    fs::write(target.join("main.lua"), "-- edited").unwrap();
+    let error = new_mod(&layout, "example.hud", &out).unwrap_err();
+    assert!(error.to_string().contains("not empty"), "{error}");
+    assert_eq!(
+        fs::read_to_string(target.join("main.lua")).unwrap(),
+        "-- edited"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn new_refuses_an_invalid_id_and_an_installed_id() {
+    let root = scratch("new-refuse");
+    let layout = Layout::new(&root);
+    layout.ensure_dirs().unwrap();
+    let out = root.join("out");
+    let error = new_mod(&layout, "Example HUD", &out).unwrap_err();
+    assert!(error.to_string().contains("must start"), "{error}");
+    install(&layout, "hud", "example.hud");
+    let error = new_mod(&layout, "example.hud", &out).unwrap_err();
+    assert!(error.to_string().contains("already installed"), "{error}");
+    assert!(!out.join("example.hud").exists());
     let _ = fs::remove_dir_all(&root);
 }
 
