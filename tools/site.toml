@@ -1,0 +1,60 @@
+# Facts for the landing page at docs/index.html.
+#
+# The page is generated from this file by `larphook-apidoc`, so a line here is
+# a line on the page. `crates/larphook-lua/tests/site_page.rs` fails when a row
+# here is missing from the page, and CI fails when the release asset below
+# does not match the real asset of the tag. Change this file, then run
+# `cargo run -q -p larphook-lua --bin larphook-apidoc`.
+
+intro = [
+  "LarpHook is a mod loader for LarpCity. It loads packaged Lua mods in a sandbox, checks their signatures against a trust store, and gives each mod one documented API.",
+  "The loader, the CLI and the docs work and are tested on Linux and Windows. Nothing inside the game works yet, because there is no verified game hook.",
+]
+
+[release]
+tag = "v0.5.0"
+asset = "larphook-0.5.0-win64.zip"
+size = 3140155
+sha256 = "097f85fbc81547f4d224f6c592bb9544a2187842e6aad2354a9e2e620a94c391"
+date = "2026-12-12"
+issues = "https://github.com/heylyfe/larphook/issues"
+
+[[works]]
+name = "Loading packaged mods"
+detail = "A .larpmod file or a folder is checked, then loaded. A hostile package is refused before anything is written."
+
+[[works]]
+name = "Permissions"
+detail = "Each permission in mod.toml is off unless the mod asks for it, and compatibility.toml can refuse it."
+
+[[works]]
+name = "Signing and trust"
+detail = "A signature covers the path and SHA-256 of every file. The setting signature = require refuses an unsigned or a changed package."
+
+[[works]]
+name = "Storage and config"
+detail = "Larp.Storage writes small values under data/mod-id/. Larp.Config is a read-only copy of config.toml."
+
+[[works]]
+name = "Events and timers"
+detail = "Framework events reach a mod between frames. Timers run on the script thread under an instruction budget."
+
+[[works]]
+name = "Hot reload"
+detail = "A saved file reloads one mod after 300 ms. A broken version keeps the old one running."
+
+[[works]]
+name = "Diagnostics"
+detail = "Larp.Diagnostics and the log show counts, and one line for each problem."
+
+[[works]]
+name = "The CLI"
+detail = "larphook-cli doctor, logs, new, mods pack, mods sign and mods validate run on Windows x64."
+
+[[works]]
+name = "The docs"
+detail = "The guides and the API page are generated from the code. A test fails when they drift."
+
+[[missing]]
+name = "Anything inside the game"
+detail = "No verified game hook exists yet. A mod cannot draw on the screen, play a sound, show a prompt, or read the player and the world."
