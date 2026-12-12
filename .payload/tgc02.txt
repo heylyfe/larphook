@@ -1,0 +1,116 @@
+        disabled: config.mods.disabled.iter().any(|id| id == manifest.id()),
+        reason: None,
+    };
+    if entry.disabled {
+        entry.loads = false;
+        return entry;
+    }''',
+    ),
+    (
+        r'''        folder: name.to_owned(),
+        id: Some(manifest.id().to_owned()),
+        name: Some(manifest.r#mod.name.clone()),
+        version: Some(manifest.r#mod.version.clone()),
+        loader: Some(manifest.compatibility.larphook.clone()),
+        signature: Some((word.to_owned(), key)),
+        permissions: permission_names(&manifest.permissions),
+        loads: true,
+        reason: None,
+    };''',
+        r'''        folder: name.to_owned(),
+        id: Some(manifest.id().to_owned()),
+        name: Some(manifest.r#mod.name.clone()),
+        version: Some(manifest.r#mod.version.clone()),
+        loader: Some(manifest.compatibility.larphook.clone()),
+        signature: Some((word.to_owned(), key)),
+        permissions: permission_names(&manifest.permissions),
+        loads: true,
+        disabled: config.mods.disabled.iter().any(|id| id == manifest.id()),
+        reason: None,
+    };
+    if entry.disabled {
+        entry.loads = false;
+        return entry;
+    }''',
+    ),
+    (
+        r'''        println!("  loads now    {}", if entry.loads { "yes" } else { "no" });''',
+        r'''        if entry.disabled {
+            println!("  loads now    off (disabled by you)");
+        } else {
+            println!("  loads now    {}", if entry.loads { "yes" } else { "no" });
+        }''',
+    ),
+    (
+        r'''    let refused = entries.iter().filter(|entry| !entry.loads).count();
+    println!();
+    println!(
+        "{} package(s): {} would load, {refused} would not",
+        entries.len(),
+        entries.len() - refused
+    );
+}''',
+        r'''    let off = entries.iter().filter(|entry| entry.disabled).count();
+    let refused = entries
+        .iter()
+        .filter(|entry| !entry.loads && !entry.disabled)
+        .count();
+    println!();
+    if off == 0 {
+        println!(
+            "{} package(s): {} would load, {refused} would not",
+            entries.len(),
+            entries.len() - refused
+        );
+    } else {
+        println!(
+            "{} package(s): {} would load, {refused} would not, {off} off",
+            entries.len(),
+            entries.len() - refused - off
+        );
+    }
+}''',
+    ),
+])
+edit("crates/larphook-cli/src/ls.rs", [
+    (
+        r'''    entries: &[Entry],
+) -> String {
+    let refused = entries.iter().filter(|entry| !entry.loads).count();
+    let document = json!({''',
+        r'''    entries: &[Entry],
+) -> String {
+    let off = entries.iter().filter(|entry| entry.disabled).count();
+    let refused = entries
+        .iter()
+        .filter(|entry| !entry.loads && !entry.disabled)
+        .count();
+    let document = json!({''',
+    ),
+    (
+        r'''            "loads": entries.len() - refused,
+            "refused": refused,
+        },''',
+        r'''            "loads": entries.len() - refused - off,
+            "refused": refused,
+            "off": off,
+        },''',
+    ),
+    (
+        r'''/// Exit code 0 when every package would load, 2 when at least one would not,
+/// so a script can use it as a check.''',
+        r'''/// Exit code 0 when every package that is on would load, 2 when at least one
+/// would not, so a script can use it as a check. A mod the player turned off
+/// does not set the exit code: it would not load on purpose, and `ls` says so.''',
+    ),
+    (
+        r'''    if entries.iter().all(|entry| entry.loads) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }''',
+        r'''    if entries.iter().any(|entry| !entry.loads && !entry.disabled) {
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
+    }''',
