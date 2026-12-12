@@ -133,16 +133,26 @@ the new version starts on a reload.
    larphook-cli mods validate path/to/my-mod
    ```
 
-3. Run the real runtime in a test. The recording backends are the default:
+3. Run it headlessly, with the real loader and the null backends:
+
+   ```text
+   larphook-cli run --root path/to/my-mod --seconds 20
+   ```
+
+   Timers run on a fast clock, `--event` fires a named event with a JSON
+   payload, `--reload` proves hot reload, and the exit code says whether the
+   run was clean. See [TESTING_YOUR_MOD.md](TESTING_YOUR_MOD.md).
+
+4. Run the real runtime in a test. The recording backends are the default:
    `larphook_host::audio::NullAudio` records every call and plays nothing, and
    `larphook_host::ui::NullUi` records prompts and draws nothing. Use
    `ScriptHost::with_audio` and `with_ui` to pass your own recorder.
    `crates/larphook-runtime/tests/samples.rs` shows a full load, tick, reload
    and shutdown check.
-4. Set `hot_reload = true` in `compatibility.toml`, start LarpCity, then save
+5. Set `hot_reload = true` in `compatibility.toml`, start LarpCity, then save
    a file. The mod reloads after 300 ms of quiet. Deleting the package folder
    unloads it.
-5. Read the log: `mods/LarpHook/logs/larphook.log`. Every refusal is one line
+6. Read the log: `mods/LarpHook/logs/larphook.log`. Every refusal is one line
    with the mod name, the file, the reason and `To fix: ...`, then the error
    code in brackets. `larphook-cli doctor` shows the log path, its size and the
    last lines. `larphook-cli logs --tail 50` shows more, plus the older files.

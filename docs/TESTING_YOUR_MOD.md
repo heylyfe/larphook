@@ -70,8 +70,8 @@ larphook-cli run --root . --seconds 2 --reload main.lua
 `run` writes the file back with the same bytes, in your folder and in the copy
 the runtime watches, so hot reload sees one change and your file is not changed.
 The run waits up to 1.5 seconds for the 300 ms debounce and prints one
-`file changed, reloaded` line. If no reload is seen, it says so. `--reload`
-turns hot reload on for the run; the game still needs `hot_reload = true` in
+`file changed, reloaded` line. If no reload is seen, it says so. `--reload` turns hot reload
+on for the run; the game still needs `hot_reload = true` in
 `compatibility.toml`.
 
 ## Check the panic guard
@@ -99,5 +99,5 @@ drawing, no game state, no input. These stay untestable here:
 - a signed package under `signature = "require"` combined with the game's own
   trust store, because `run` turns signature checks off.
 
-Everything else - `mod.toml`, permissions, dependencies, Lua limits, storage,
-timers, events, unload and hot reload - is the same code the game runs.
+Everything else — `mod.toml`, permissions, dependencies, Lua limits, storage,
+timers, events, unload and hot reload — is the same code the game runs.
