@@ -119,7 +119,10 @@ fn startup_loads_a_valid_package_and_writes_a_session() {
     runtime.shutdown();
 
     let logger = std::fs::read_to_string(layout.log_path()).unwrap();
-    assert!(logger.contains("LarpHook 0.2.0 starting"), "{logger}");
+    assert!(
+        logger.contains(&format!("LarpHook {} starting", env!("CARGO_PKG_VERSION"))),
+        "{logger}"
+    );
     assert!(
         logger.contains("[packages] [example.hud] loaded"),
         "{logger}"
@@ -249,7 +252,10 @@ fn a_mod_can_subscribe_to_framework_ready() {
     runtime.tick(0);
     runtime.shutdown();
     let text = std::fs::read_to_string(layout.log_path()).unwrap();
-    assert!(text.contains("ready 0.2.0"), "{text}");
+    assert!(
+        text.contains(&format!("ready {}", env!("CARGO_PKG_VERSION"))),
+        "{text}"
+    );
 }
 
 #[test]
