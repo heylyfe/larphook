@@ -24,10 +24,31 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
-      - name: API page is current
+      - name: Pages are current
         run: |
           cargo run -q -p larphook-lua --bin larphook-apidoc
-          git diff --exit-code -- docs/api.html
+          git diff --exit-code -- docs/api.html docs/index.html
+      - name: The site names the real release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys, tomllib
+          data = tomllib.load(open("tools/site.toml", "rb"))["release"]
+          out = subprocess.run(
+              ["gh", "api", f"repos/heylyfe/larphook/releases/tags/{data['tag']}"],
+              capture_output=True, text=True, check=True)
+          assets = {asset["name"]: asset for asset in json.loads(out.stdout)["assets"]}
+          if data["asset"] not in assets:
+              sys.exit(f"release {data['tag']} has no asset {data['asset']}: {sorted(assets)}")
+          asset = assets[data["asset"]]
+          if asset["size"] != data["size"]:
+              sys.exit(f"asset size {asset['size']} does not match site.toml {data['size']}")
+          digest = (asset.get("digest") or "")
+          if digest and digest.removeprefix("sha256:") != data["sha256"]:
+              sys.exit(f"asset digest {digest} does not match site.toml")
+          print("asset ok:", asset["size"], "bytes", digest)
+          PY
       - name: Build cdylib and CLI
         run: cargo build --workspace --release -p larphook-dll -p larphook-cli
       - name: C ABI layout

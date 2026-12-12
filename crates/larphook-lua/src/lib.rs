@@ -29,6 +29,7 @@ use serde_json::json;
 
 pub mod api;
 pub mod api_page;
+pub mod site;
 
 /// The Lua API version. A mod may test `Larp.API_VERSION`.
 pub const API_VERSION: u64 = 1;
