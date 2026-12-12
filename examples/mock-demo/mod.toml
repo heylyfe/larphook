@@ -5,7 +5,7 @@ id = "example.mock-demo"
 name = "Mock Demo"
 version = "1.0.0"
 author = "LarpHook"
-description = "Draws, plays a sound, answers a prompt, writes storage, sets a timer and reads the player, under larphook-cli mock"
+description = "Draws a countdown and a moving shape each frame, reads input, answers a prompt, writes storage, sets a timer and reads the player, under larphook-cli mock"
 type = "lua"
 entry = "main.lua"
 
@@ -14,7 +14,7 @@ larphook = ">=0.5.0, <1.0.0"
 
 [permissions]
 storage = true
-input = false
+input = true
 ui = false
 network = false
 assets = true

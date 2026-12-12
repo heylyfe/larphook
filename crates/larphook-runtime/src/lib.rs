@@ -128,6 +128,8 @@ pub struct ScriptBackends {
     pub ui: Option<Arc<dyn larphook_host::UiHost>>,
     pub draw: Option<Arc<dyn larphook_host::DrawHost>>,
     pub world: Option<Arc<dyn larphook_host::WorldHost>>,
+    pub clock: Option<Arc<dyn larphook_host::ClockHost>>,
+    pub input: Option<Arc<dyn larphook_host::InputHost>>,
 }
 
 #[derive(Debug, Clone)]
@@ -394,6 +396,12 @@ impl Runtime {
         }
         if let Some(world) = backends.world {
             scripts = scripts.with_world(world);
+        }
+        if let Some(clock) = backends.clock {
+            scripts = scripts.with_clock(clock);
+        }
+        if let Some(input) = backends.input {
+            scripts = scripts.with_input(input);
         }
         let mut native = Vec::new();
         scripts.set_lifecycle(host.lifecycle_state());
