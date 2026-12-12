@@ -10,6 +10,7 @@ Target: LarpCity `v1.3.1-amd-rc.4`, commit
 | Load through `mods\` loader | Implemented, awaiting full hardware validation | Windows x64 build links; the DLL loaded in `larp.exe` once, then the run was stopped (no clean exit) |
 | Config, migration, quarantine | Implemented and automatically tested | Unit tests |
 | Package signing and trust | Implemented and automatically tested | Ed25519 block, trust store and `off`/`warn`/`require` policy tests |
+| Executable hash pinning | Implemented and automatically tested | Streamed SHA-256 of `bin/larp.exe`, `exe_hash` `off`/`warn`/`require`, `verify-executable` command |
 | Rotating log | Implemented and automatically tested | Unit tests |
 | Session record and recovery report | Implemented and automatically tested | Unit tests |
 | Event bus | Implemented and automatically tested | Unit tests |
@@ -20,6 +21,7 @@ Target: LarpCity `v1.3.1-amd-rc.4`, commit
 | Hot reload | Implemented and automatically tested | File watcher with a 150 ms debounce; marker polling is the fallback |
 | C ABI v1 | Implemented and automatically tested | Rust layout test + C static asserts |
 | CLI | Implemented; smoke tested | Manual smoke run |
+| Native plugin panic guard | Implemented and automatically tested | A panicking plugin is caught, logged once and not called again; hard faults still end the process |
 | Native lifecycle (`LarpHook_PluginInit` / `Shutdown`) | Implemented; loader tested on Windows, in-game load not tested | Linux mock-loader tests; Windows x64 test loaded the example DLL, called init and shutdown. In-game load not completed. Test steps: [Windows native package checklist](TEST_REPORT.md#windows-native-package-checklist) |
 | In-game overlay | Not implemented | No verified render hook |
 | Player / world / entity / camera | Blocked by upstream | No mod-facing interface |
@@ -51,8 +53,10 @@ hardware validation.
 
 `compatibility.toml` names the release, architecture and adapter version. A
 mismatch logs `INCOMPATIBLE_BUILD`, keeps every game capability off and never
-reuses another build's assumptions. An executable hash can be added; when it is
-present it must match exactly.
+reuses another build's assumptions. An executable hash can be added to
+`[build] executable_sha256`; `exe_hash = "off" | "warn" | "require"` (default
+`warn`) decides what a different hash does. `require` refuses to start; a
+missing `bin/larp.exe` only warns.
 
 The same file sets the signature policy: `signature = "off" | "warn" |
 "require"`, default `warn`. `require` refuses an unsigned, unknown or changed

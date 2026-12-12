@@ -26,12 +26,12 @@ Everything else is framework work.
 | Dependency resolution | Done: order, cycles, conflicts, optional deps | `crates/larphook-packages/src/resolver.rs` | No |
 | Per-mod permissions | Done: `storage`, `input`, `ui`, `network`, `assets`, `audio`, `ui.prompts` | `packages/src/manifest.rs`, `larphook-lua/src/lib.rs` | No |
 | Crash isolation for Lua | Done: errors are logged and quarantined, the game keeps running | `crates/larphook-lua/src/lib.rs`, `larphook-runtime/src/lib.rs` | No |
-| Crash isolation for native plugins | Missing: a native plugin shares the game process | `crates/larphook-host/src/native.rs`, `larphook-runtime/src/lib.rs` | No |
+| Crash isolation for native plugins | Partial: a panic in init or shutdown is caught, logged once and the plugin is not called again; an illegal instruction or hard fault still kills the process | `crates/larphook-host/src/native.rs`, `crates/larphook-runtime/src/load.rs` | No |
 | Logging and diagnostics | Done: rotating log, session recovery, `Larp.Diagnostics` | `crates/larphook-core/src/logging.rs`, `larphook-diagnostics` | No |
 | Hot reload | Done: explicit call, real file watcher, `config.toml` watch, deleted folder unloads the mod | `crates/larphook-runtime/src/lib.rs`, `crates/larphook-runtime/src/watch.rs` | No |
 | File watcher (no marker file) | Done: `notify` watcher with a 150 ms debounce; marker polling only as a fallback when no watcher starts | `crates/larphook-runtime/src/watch.rs` | No |
 | Version compatibility | Done: semver per mod, `compatibility.toml` per build, unknown builds keep game capabilities off | `packages/src/manifest.rs`, `core/src/buildinfo.rs` | No |
-| Executable hash pinning | Done when set in `compatibility.toml`; the shipped file does not set it yet | `core/src/buildinfo.rs`, `package/mods/LarpHook/compatibility.toml` | No |
+| Executable hash pinning | Done: streamed SHA-256 of `bin/larp.exe`, `exe_hash = "off" \| "warn" \| "require"`, `larphook-cli verify-executable`; the pin itself comes from the player's install | `core/src/buildinfo.rs`, `core/src/paths.rs`, `larphook-cli/src/main.rs` | No |
 
 ## What the game blocks
 
