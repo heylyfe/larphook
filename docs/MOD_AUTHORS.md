@@ -129,12 +129,32 @@ the new version starts on a reload.
    `ScriptHost::with_audio` and `with_ui` to pass your own recorder.
    `crates/larphook-runtime/tests/samples.rs` shows a full load, tick, reload
    and shutdown check.
-4. Start LarpCity with `development_mode = true` in `config.toml`, then save a
-   file. The mod reloads after 150 ms of quiet. Deleting the package folder
+4. Set `hot_reload = true` in `compatibility.toml`, start LarpCity, then save
+   a file. The mod reloads after 300 ms of quiet. Deleting the package folder
    unloads it.
 5. Read the log: `mods/LarpHook/logs/larphook.log`. Every refusal is one line
    with the mod name, the file, the reason and `To fix: ...`, then the error
-   code in brackets. `larphook-cli doctor` shows the last log lines too.
+   code in brackets. `larphook-cli doctor` shows the log path, its size and the
+   last lines. `larphook-cli logs --tail 50` shows more, plus the older files.
+
+## Reload while you work
+
+Hot reload is off by default: turn it on with `hot_reload = true` in
+`compatibility.toml`, and turn it off for play, because a reload restarts the
+mod and can drop what it was doing.
+
+When a file in a running Lua package changes, the loader waits 300 ms for the
+writes to stop, unloads that one package and loads it again. Other packages
+keep running. `Larp.Storage` and `Larp.Config` keep their values, because
+storage lives in `data/<id>/` and the config file is read again.
+
+If the new version is refused (a broken `mod.toml`, a Lua syntax error, a
+permission that is not allowed), the old version keeps running and the log gets
+one line with the reason. The same broken files are not tried again until you
+change them, so the log does not fill up.
+
+The log rotates on its own: `compatibility.toml` sets `[logging]
+max_file_size_mb = 4` and `retained_files = 3`, so at most four files stay.
 
 ## Pack and sign
 
