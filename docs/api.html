@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LarpHook Lua API</title>
+<style>
+:root { --ink: #1b1d21; --muted: #5d6470; --line: #dfe3ea; --bg: #ffffff; --panel: #f6f7f9; --accent: #2b5fd9; --perm: #8a3ffc; --cap: #0b7a5a; --code: #f2f3f5; }
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+header { padding: 20px 24px 12px; border-bottom: 1px solid var(--line); }
+h1 { margin: 0 0 4px; font-size: 22px; }
+.built { margin: 0; color: var(--muted); font-size: 13px; }
+.wrap { display: flex; align-items: flex-start; }
+nav { position: sticky; top: 0; width: 250px; max-height: 100vh; overflow: auto; padding: 16px; border-right: 1px solid var(--line); background: var(--panel); font-size: 13px; }
+#filter { width: 100%; padding: 7px 9px; margin: 0 0 4px; border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 13px; }
+#count { color: var(--muted); font-size: 12px; margin: 0 0 12px; min-height: 16px; }
+nav a { display: block; color: var(--ink); text-decoration: none; padding: 2px 0; }
+nav a:hover { color: var(--accent); }
+nav a[data-nav] { padding-left: 12px; }
+nav .navgroup { margin: 0 0 10px; }
+nav .navgroup > a:first-child { font-weight: 600; }
+main { flex: 1; min-width: 0; padding: 8px 28px 60px; }
+section.group { border-bottom: 1px solid var(--line); padding: 18px 0 8px; }
+h2 { font-size: 18px; margin: 0 0 4px; }
+.lead { color: var(--muted); margin: 0 0 12px; }
+article.entry { padding: 10px 0 14px; }
+h3 { font-size: 15px; margin: 0 0 4px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.sig { font-size: 14px; }
+.kind { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.summary { margin: 0 0 8px; }
+.params { border-collapse: collapse; width: 100%; margin: 6px 0 10px; font-size: 14px; }
+.params th, .params td { text-align: left; border-bottom: 1px solid var(--line); padding: 5px 8px; vertical-align: top; }
+.params th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.params-none, .errors-none { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+.returns, .errors-head { margin: 6px 0 4px; }
+.errors { margin: 0 0 10px; padding-left: 18px; font-size: 14px; }
+.tag { display: inline-block; margin: 4px 6px 4px 0; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: #efe8ff; color: var(--perm); border: 1px solid #ddcfff; }
+.tag.cap { background: #e3f5ee; color: var(--cap); border-color: #c5e9dc; }
+.example { position: relative; margin: 8px 0 0; }
+.example pre { margin: 0; padding: 12px; background: var(--code); border: 1px solid var(--line); border-radius: 6px; overflow: auto; }
+.example code { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.copy { position: absolute; top: 6px; right: 6px; padding: 2px 8px; font: inherit; font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+.copy:hover { color: var(--accent); border-color: var(--accent); }
+code { background: transparent; }
+footer { padding: 16px 24px 32px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+[hidden] { display: none !important; }
+@media (max-width: 760px) { .wrap { display: block; } nav { position: static; width: auto; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); } main { padding: 8px 16px 40px; } }
+</style>
+</head>
+<body>
+<header>
+<h1>LarpHook Lua API</h1>
+<p class="built">Built from loader version 0.5.0. Lua API version 1.</p>
+</header>
+<div class="wrap">
+<nav id="list" aria-label="API list">
+<div class="navgroup">
+<a href="#Larp" data-nav="larp.api_version the lua api version number which is 1 today. integer">Larp</a>
+<a href="#Larp.API_VERSION" data-nav="larp.api_version the lua api version number which is 1 today. integer">API_VERSION</a>
+<a href="#Larp.VERSION" data-nav="larp.version the loader version that runs this script. string for example 0.5.0">VERSION</a>
+<a href="#Larp.MOD_ID" data-nav="larp.mod_id the mod id from mod.toml. string">MOD_ID</a>
+<a href="#Larp.OnUnload" data-nav="larp.onunload set one function to run when the mod unloads or reloads. nil callback function">OnUnload</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.System" data-nav="larp.system facts about this build and the lifecycle. nothing here changes the game. table">Larp.System</a>
+<a href="#Larp.System.hasCapability" data-nav="larp.system.hascapability tell whether this build provides one capability. boolean false for a name the build does not know name string">hasCapability</a>
+<a href="#Larp.System.capabilities" data-nav="larp.system.capabilities list every capability this build provides. string">capabilities</a>
+<a href="#Larp.System.version" data-nav="larp.system.version return the loader version. string">version</a>
+<a href="#Larp.System.lifecycle" data-nav="larp.system.lifecycle return the current lifecycle state. string for example host_ready">lifecycle</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Log" data-nav="larp.log write lines to mods larphook logs larphook.log with the mod id on each line. table">Larp.Log</a>
+<a href="#Larp.Log.error" data-nav="larp.log.error write one line to the log at error level. nil message any">error</a>
+<a href="#Larp.Log.warn" data-nav="larp.log.warn write one line to the log at warn level. nil message any">warn</a>
+<a href="#Larp.Log.info" data-nav="larp.log.info write one line to the log at info level. nil message any">info</a>
+<a href="#Larp.Log.debug" data-nav="larp.log.debug write one line to the log at debug level. nil message any">debug</a>
+<a href="#Larp.Log.trace" data-nav="larp.log.trace write one line to the log at trace level. nil message any">trace</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Events" data-nav="larp.events subscribe to the events the loader emits. a callback runs between frames not inside one. table">Larp.Events</a>
+<a href="#Larp.Events.on" data-nav="larp.events.on call a function each time a named event arrives. integer a handle for larp.events.off name string callback function invalid_argument the name is empty or longer than 64 characters limit_exceeded the subscription limit is reached">on</a>
+<a href="#Larp.Events.off" data-nav="larp.events.off stop one subscription. nil handle integer">off</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Timer" data-nav="larp.timer run a function later once or on an interval. timers run on the script thread. table">Larp.Timer</a>
+<a href="#Larp.Timer.after" data-nav="larp.timer.after run a function one time after a delay. integer a token for larp.timer.cancel delay_ms integer callback function invalid_argument the delay is more than 24 hours limit_exceeded the timer limit is reached">after</a>
+<a href="#Larp.Timer.every" data-nav="larp.timer.every run a function on an interval until it is cancelled. integer a token for larp.timer.cancel interval_ms integer callback function invalid_argument the interval is 0 or more than 24 hours limit_exceeded the timer limit is reached">every</a>
+<a href="#Larp.Timer.cancel" data-nav="larp.timer.cancel stop a timer that has not run yet. nil token integer">cancel</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Storage" data-nav="larp.storage small key and value store in data mod id . it is on unless mod.toml turns the storage permission off. table storage">Larp.Storage</a>
+<a href="#Larp.Storage.set" data-nav="larp.storage.set write one string value under a key. boolean true when the value is written key string value string permission_denied the key is not allowed limit_exceeded the value is larger than 64 kib io the file could not be written storage">set</a>
+<a href="#Larp.Storage.get" data-nav="larp.storage.get read the value under a key. string or nil when the key was never set key string permission_denied the key is not allowed limit_exceeded the stored value is larger than 64 kib storage">get</a>
+<a href="#Larp.Storage.remove" data-nav="larp.storage.remove delete the value under a key. boolean true when a value was removed key string permission_denied the key is not allowed storage">remove</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Assets" data-nav="larp.assets read files the package ships. reading a file does not draw it. table assets">Larp.Assets</a>
+<a href="#Larp.Assets.read" data-nav="larp.assets.read return the bytes of one file inside the package. string of bytes or nil and a reason string name string permission_denied the assets permission is off or the name is not safe not_found the package has no such file limit_exceeded the file is larger than 64 mib or the name is too long io the file could not be read assets">read</a>
+<a href="#Larp.Assets.size" data-nav="larp.assets.size return the byte count of one file inside the package. integer byte count or nil and a reason string name string permission_denied the assets permission is off or the name is not safe not_found the package has no such file io the file could not be read assets">size</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Audio" data-nav="larp.audio ask the host to play a sound. no game hook exists yet so nothing is heard. table audio">Larp.Audio</a>
+<a href="#Larp.Audio.play" data-nav="larp.audio.play ask the host to play one sound file from the package. integer handle or nil and a reason string name string opts table permission_denied the audio permission is off unsupported this build has no audio capability not_found the package has no such file invalid_argument volume is not between 0 and 1 io the host could not start the sound audio">play</a>
+<a href="#Larp.Audio.stop" data-nav="larp.audio.stop stop one sound this mod started. true or nil and a reason string handle integer invalid_handle no sound with this handle permission_denied the audio permission is off unsupported this build has no audio capability audio">stop</a>
+<a href="#Larp.Audio.setMasterVolume" data-nav="larp.audio.setmastervolume set the master volume for the sounds this mod plays. true or nil and a reason string volume number invalid_argument volume is not between 0 and 1 permission_denied the audio permission is off unsupported this build has no audio capability audio">setMasterVolume</a>
+<a href="#Larp.Audio.masterVolume" data-nav="larp.audio.mastervolume return the current master volume. number 0.0 to 1.0">masterVolume</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.UI" data-nav="larp.ui ask the host for an interaction prompt. no game hook exists yet so nothing is drawn. table ui.prompts">Larp.UI</a>
+<a href="#Larp.UI.prompt" data-nav="larp.ui.prompt register one prompt and get its id. integer prompt id or nil and a reason string spec table invalid_argument the label or the distance is out of range permission_denied the ui.prompts permission is off unsupported this build has no prompt capability ui.prompts">prompt</a>
+<a href="#Larp.UI.removePrompt" data-nav="larp.ui.removeprompt remove one prompt this mod registered. true or nil and a reason string id integer invalid_handle no prompt with this id permission_denied the ui.prompts permission is off unsupported this build has no prompt capability ui.prompts">removePrompt</a>
+<a href="#Larp.UI.prompts" data-nav="larp.ui.prompts list the prompts this mod registered. table one table per prompt with id label and distance">prompts</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Config" data-nav="larp.config read-only copy of the mod s own config.toml taken at load. it has no functions. table empty when the mod has no config.toml">Larp.Config</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Diagnostics" data-nav="larp.diagnostics counters for this mod for a status line or a bug report. table">Larp.Diagnostics</a>
+<a href="#Larp.Diagnostics.info" data-nav="larp.diagnostics.info return the counters and the build facts of this mod. table mod_id version api_version errors timers subscriptions sounds prompts capabilities">info</a>
+</div>
+<div class="navgroup">
+<a href="#Globals" data-nav="larp.api_version the lua api version number which is 1 today. integer">Globals</a>
+<a href="#print" data-nav="print write one line to the log at info level. it replaces the lua print. nil message any">print</a>
+</div>
+</nav>
+<main>
+<input id="filter" type="search" placeholder="Filter by name, table or text" aria-label="Filter the API" autocomplete="off">
+<p id="count" role="status"></p>
+<section class="group" id="Larp">
+<h2>Larp</h2>
+<p class="lead"></p>
+<article class="entry" id="Larp.API_VERSION" data-text="larp.api_version the lua api version number which is 1 today. integer">
+<h3><code class="sig">Larp.API_VERSION</code><span class="kind value">value</span></h3>
+<p class="summary">The Lua API version number, which is 1 today.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> integer</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>if Larp.API_VERSION &lt; 1 then
+    error(&quot;this mod needs Lua API 1&quot;)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.VERSION" data-text="larp.version the loader version that runs this script. string for example 0.5.0">
+<h3><code class="sig">Larp.VERSION</code><span class="kind value">value</span></h3>
+<p class="summary">The loader version that runs this script.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> string, for example &quot;0.5.0&quot;</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;LarpHook &quot; .. Larp.VERSION)</code></pre></div>
+</article>
+<article class="entry" id="Larp.MOD_ID" data-text="larp.mod_id the mod id from mod.toml. string">
+<h3><code class="sig">Larp.MOD_ID</code><span class="kind value">value</span></h3>
+<p class="summary">The mod id from mod.toml.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> string</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;starting &quot; .. Larp.MOD_ID)</code></pre></div>
+</article>
+<article class="entry" id="Larp.OnUnload" data-text="larp.onunload set one function to run when the mod unloads or reloads. nil callback function">
+<h3><code class="sig">Larp.OnUnload</code><span class="kind">function</span></h3>
+<p class="summary">Set one function to run when the mod unloads or reloads.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>callback</code></td><td>function</td><td>yes</td><td>The function to run. nil clears it.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.OnUnload(function()
+    Larp.Storage.set(&quot;closed&quot;, &quot;yes&quot;)
+end)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.System">
+<h2>Larp.System</h2>
+<p class="lead">Facts about this build and the lifecycle. Nothing here changes the game.</p>
+<article class="entry" id="Larp.System.hasCapability" data-text="larp.system.hascapability tell whether this build provides one capability. boolean false for a name the build does not know name string">
+<h3><code class="sig">Larp.System.hasCapability</code><span class="kind">function</span></h3>
+<p class="summary">Tell whether this build provides one capability.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>name</code></td><td>string</td><td>no</td><td>Capability name, for example &quot;audio&quot; or &quot;ui.prompts&quot;.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> boolean: false for a name the build does not know</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>if Larp.System.hasCapability(&quot;audio&quot;) then
+    Larp.Log.info(&quot;audio is on&quot;)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.System.capabilities" data-text="larp.system.capabilities list every capability this build provides. string">
+<h3><code class="sig">Larp.System.capabilities</code><span class="kind">function</span></h3>
+<p class="summary">List every capability this build provides.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> string[]</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>for _, name in ipairs(Larp.System.capabilities()) do
+    Larp.Log.info(name)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.System.version" data-text="larp.system.version return the loader version. string">
+<h3><code class="sig">Larp.System.version</code><span class="kind">function</span></h3>
+<p class="summary">Return the loader version.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> string</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;loader &quot; .. Larp.System.version())</code></pre></div>
+</article>
+<article class="entry" id="Larp.System.lifecycle" data-text="larp.system.lifecycle return the current lifecycle state. string for example host_ready">
+<h3><code class="sig">Larp.System.lifecycle</code><span class="kind">function</span></h3>
+<p class="summary">Return the current lifecycle state.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> string, for example &quot;host_ready&quot;</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;state &quot; .. Larp.System.lifecycle())</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.System" data-text="larp.system facts about this build and the lifecycle. nothing here changes the game. table">
+<h3>Larp.System</h3>
+<p class="summary">Facts about this build and the lifecycle. Nothing here changes the game.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;version &quot; .. Larp.System.version())</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Log">
+<h2>Larp.Log</h2>
+<p class="lead">Write lines to mods/LarpHook/logs/larphook.log with the mod id on each line.</p>
+<article class="entry" id="Larp.Log.error" data-text="larp.log.error write one line to the log at error level. nil message any">
+<h3><code class="sig">Larp.Log.error</code><span class="kind">function</span></h3>
+<p class="summary">Write one line to the log at error level.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>message</code></td><td>any</td><td>no</td><td>Text to log. A value that is not a string is shown as a Lua value.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.error(&quot;the door is stuck&quot;)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Log.warn" data-text="larp.log.warn write one line to the log at warn level. nil message any">
+<h3><code class="sig">Larp.Log.warn</code><span class="kind">function</span></h3>
+<p class="summary">Write one line to the log at warn level.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>message</code></td><td>any</td><td>no</td><td>Text to log.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.warn(&quot;no config file, using defaults&quot;)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Log.info" data-text="larp.log.info write one line to the log at info level. nil message any">
+<h3><code class="sig">Larp.Log.info</code><span class="kind">function</span></h3>
+<p class="summary">Write one line to the log at info level.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>message</code></td><td>any</td><td>no</td><td>Text to log.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;mod started&quot;)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Log.debug" data-text="larp.log.debug write one line to the log at debug level. nil message any">
+<h3><code class="sig">Larp.Log.debug</code><span class="kind">function</span></h3>
+<p class="summary">Write one line to the log at debug level.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>message</code></td><td>any</td><td>no</td><td>Text to log.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.debug(&quot;tick&quot;)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Log.trace" data-text="larp.log.trace write one line to the log at trace level. nil message any">
+<h3><code class="sig">Larp.Log.trace</code><span class="kind">function</span></h3>
+<p class="summary">Write one line to the log at trace level.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>message</code></td><td>any</td><td>no</td><td>Text to log.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.trace(&quot;entered update&quot;)</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Log" data-text="larp.log write lines to mods larphook logs larphook.log with the mod id on each line. table">
+<h3>Larp.Log</h3>
+<p class="summary">Write lines to mods/LarpHook/logs/larphook.log with the mod id on each line.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;hello&quot;)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Events">
+<h2>Larp.Events</h2>
+<p class="lead">Subscribe to the events the loader emits. A callback runs between frames, not inside one.</p>
+<article class="entry" id="Larp.Events.on" data-text="larp.events.on call a function each time a named event arrives. integer a handle for larp.events.off name string callback function invalid_argument the name is empty or longer than 64 characters limit_exceeded the subscription limit is reached">
+<h3><code class="sig">Larp.Events.on</code><span class="kind">function</span></h3>
+<p class="summary">Call a function each time a named event arrives.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>name</code></td><td>string</td><td>no</td><td>Event name, 1 to 64 characters, for example &quot;framework.ready&quot;.</td></tr>
+<tr><td><code>callback</code></td><td>function</td><td>no</td><td>Called with the event payload table.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> integer: a handle for Larp.Events.off</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> the name is empty or longer than 64 characters</li>
+<li><code>LIMIT_EXCEEDED</code> the subscription limit is reached</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local handle = Larp.Events.on(&quot;framework.lifecycle&quot;, function(payload)
+    Larp.Log.info(payload.state)
+end)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Events.off" data-text="larp.events.off stop one subscription. nil handle integer">
+<h3><code class="sig">Larp.Events.off</code><span class="kind">function</span></h3>
+<p class="summary">Stop one subscription.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>handle</code></td><td>integer</td><td>no</td><td>The value that Larp.Events.on returned.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local handle = Larp.Events.on(&quot;mod.reloaded&quot;, function() end)
+Larp.Events.off(handle)</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Events" data-text="larp.events subscribe to the events the loader emits. a callback runs between frames not inside one. table">
+<h3>Larp.Events</h3>
+<p class="summary">Subscribe to the events the loader emits. A callback runs between frames, not inside one.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Events.on(&quot;framework.ready&quot;, function(payload)
+    Larp.Log.info(&quot;ready&quot;)
+end)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Timer">
+<h2>Larp.Timer</h2>
+<p class="lead">Run a function later, once or on an interval. Timers run on the script thread.</p>
+<article class="entry" id="Larp.Timer.after" data-text="larp.timer.after run a function one time after a delay. integer a token for larp.timer.cancel delay_ms integer callback function invalid_argument the delay is more than 24 hours limit_exceeded the timer limit is reached">
+<h3><code class="sig">Larp.Timer.after</code><span class="kind">function</span></h3>
+<p class="summary">Run a function one time after a delay.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>delay_ms</code></td><td>integer</td><td>no</td><td>Delay in milliseconds, 0 to 86400000.</td></tr>
+<tr><td><code>callback</code></td><td>function</td><td>no</td><td>The function to run once.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> integer: a token for Larp.Timer.cancel</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> the delay is more than 24 hours</li>
+<li><code>LIMIT_EXCEEDED</code> the timer limit is reached</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local token = Larp.Timer.after(500, function()
+    Larp.Log.info(&quot;half a second&quot;)
+end)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Timer.every" data-text="larp.timer.every run a function on an interval until it is cancelled. integer a token for larp.timer.cancel interval_ms integer callback function invalid_argument the interval is 0 or more than 24 hours limit_exceeded the timer limit is reached">
+<h3><code class="sig">Larp.Timer.every</code><span class="kind">function</span></h3>
+<p class="summary">Run a function on an interval until it is cancelled.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>interval_ms</code></td><td>integer</td><td>no</td><td>Interval in milliseconds, 1 to 86400000.</td></tr>
+<tr><td><code>callback</code></td><td>function</td><td>no</td><td>The function to run each interval.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> integer: a token for Larp.Timer.cancel</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> the interval is 0 or more than 24 hours</li>
+<li><code>LIMIT_EXCEEDED</code> the timer limit is reached</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Timer.every(5000, function()
+    Larp.Log.info(&quot;five seconds&quot;)
+end)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Timer.cancel" data-text="larp.timer.cancel stop a timer that has not run yet. nil token integer">
+<h3><code class="sig">Larp.Timer.cancel</code><span class="kind">function</span></h3>
+<p class="summary">Stop a timer that has not run yet.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>token</code></td><td>integer</td><td>no</td><td>The value that after or every returned.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local token = Larp.Timer.every(1000, function() end)
+Larp.Timer.cancel(token)</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Timer" data-text="larp.timer run a function later once or on an interval. timers run on the script thread. table">
+<h3>Larp.Timer</h3>
+<p class="summary">Run a function later, once or on an interval. Timers run on the script thread.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Timer.after(1000, function() Larp.Log.info(&quot;one second&quot;) end)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Storage">
+<h2>Larp.Storage</h2>
+<p class="lead">Small key and value store in data/&lt;mod id&gt;/. It is on unless mod.toml turns the storage permission off.</p>
+<article class="entry" id="Larp.Storage.set" data-text="larp.storage.set write one string value under a key. boolean true when the value is written key string value string permission_denied the key is not allowed limit_exceeded the value is larger than 64 kib io the file could not be written storage">
+<h3><code class="sig">Larp.Storage.set</code><span class="kind">function</span></h3>
+<p class="summary">Write one string value under a key.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>key</code></td><td>string</td><td>no</td><td>1 to 64 characters from a-z, 0-9, dot, dash and underscore. No two dots in a row.</td></tr>
+<tr><td><code>value</code></td><td>string</td><td>no</td><td>The text to store, at most 65536 bytes.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> boolean: true when the value is written</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>PERMISSION_DENIED</code> the key is not allowed</li>
+<li><code>LIMIT_EXCEEDED</code> the value is larger than 64 KiB</li>
+<li><code>IO</code> the file could not be written</li>
+</ul>
+<span class="tag perm">permission: storage</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Storage.set(&quot;last_seen&quot;, &quot;2026-12-12&quot;)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Storage.get" data-text="larp.storage.get read the value under a key. string or nil when the key was never set key string permission_denied the key is not allowed limit_exceeded the stored value is larger than 64 kib storage">
+<h3><code class="sig">Larp.Storage.get</code><span class="kind">function</span></h3>
+<p class="summary">Read the value under a key.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>key</code></td><td>string</td><td>no</td><td>The key to read.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> string, or nil when the key was never set</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>PERMISSION_DENIED</code> the key is not allowed</li>
+<li><code>LIMIT_EXCEEDED</code> the stored value is larger than 64 KiB</li>
+</ul>
+<span class="tag perm">permission: storage</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>local value = Larp.Storage.get(&quot;last_seen&quot;)
+if value then
+    Larp.Log.info(value)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.Storage.remove" data-text="larp.storage.remove delete the value under a key. boolean true when a value was removed key string permission_denied the key is not allowed storage">
+<h3><code class="sig">Larp.Storage.remove</code><span class="kind">function</span></h3>
+<p class="summary">Delete the value under a key.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>key</code></td><td>string</td><td>no</td><td>The key to delete.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> boolean: true when a value was removed</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>PERMISSION_DENIED</code> the key is not allowed</li>
+</ul>
+<span class="tag perm">permission: storage</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Storage.remove(&quot;last_seen&quot;)</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Storage" data-text="larp.storage small key and value store in data mod id . it is on unless mod.toml turns the storage permission off. table storage">
+<h3>Larp.Storage</h3>
+<p class="summary">Small key and value store in data/&lt;mod id&gt;/. It is on unless mod.toml turns the storage permission off.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<span class="tag perm">permission: storage</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Storage.set(&quot;visits&quot;, &quot;1&quot;)
+Larp.Log.info(&quot;visits &quot; .. tostring(Larp.Storage.get(&quot;visits&quot;)))</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Assets">
+<h2>Larp.Assets</h2>
+<p class="lead">Read files the package ships. Reading a file does not draw it.</p>
+<article class="entry" id="Larp.Assets.read" data-text="larp.assets.read return the bytes of one file inside the package. string of bytes or nil and a reason string name string permission_denied the assets permission is off or the name is not safe not_found the package has no such file limit_exceeded the file is larger than 64 mib or the name is too long io the file could not be read assets">
+<h3><code class="sig">Larp.Assets.read</code><span class="kind">function</span></h3>
+<p class="summary">Return the bytes of one file inside the package.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>name</code></td><td>string</td><td>no</td><td>Relative path inside the package, at most 512 bytes. No drive letter, no backslash and no two dots in a row.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> string of bytes, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>PERMISSION_DENIED</code> the assets permission is off, or the name is not safe</li>
+<li><code>NOT_FOUND</code> the package has no such file</li>
+<li><code>LIMIT_EXCEEDED</code> the file is larger than 64 MiB, or the name is too long</li>
+<li><code>IO</code> the file could not be read</li>
+</ul>
+<span class="tag perm">permission: assets</span><span class="tag cap">capability: assets</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>local bytes, why = Larp.Assets.read(&quot;assets/data.json&quot;)
+if not bytes then
+    Larp.Log.warn(&quot;no data: &quot; .. why)
+    return
+end
+Larp.Log.info(#bytes .. &quot; bytes&quot;)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Assets.size" data-text="larp.assets.size return the byte count of one file inside the package. integer byte count or nil and a reason string name string permission_denied the assets permission is off or the name is not safe not_found the package has no such file io the file could not be read assets">
+<h3><code class="sig">Larp.Assets.size</code><span class="kind">function</span></h3>
+<p class="summary">Return the byte count of one file inside the package.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>name</code></td><td>string</td><td>no</td><td>Relative path inside the package.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> integer byte count, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>PERMISSION_DENIED</code> the assets permission is off, or the name is not safe</li>
+<li><code>NOT_FOUND</code> the package has no such file</li>
+<li><code>IO</code> the file could not be read</li>
+</ul>
+<span class="tag perm">permission: assets</span><span class="tag cap">capability: assets</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>local size, why = Larp.Assets.size(&quot;assets/data.json&quot;)
+if size then
+    Larp.Log.info(size .. &quot; bytes&quot;)
+end</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Assets" data-text="larp.assets read files the package ships. reading a file does not draw it. table assets">
+<h3>Larp.Assets</h3>
+<p class="summary">Read files the package ships. Reading a file does not draw it.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<span class="tag perm">permission: assets</span><span class="tag cap">capability: assets</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>local bytes = Larp.Assets.read(&quot;assets/data.json&quot;)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Audio">
+<h2>Larp.Audio</h2>
+<p class="lead">Ask the host to play a sound. No game hook exists yet, so nothing is heard.</p>
+<article class="entry" id="Larp.Audio.play" data-text="larp.audio.play ask the host to play one sound file from the package. integer handle or nil and a reason string name string opts table permission_denied the audio permission is off unsupported this build has no audio capability not_found the package has no such file invalid_argument volume is not between 0 and 1 io the host could not start the sound audio">
+<h3><code class="sig">Larp.Audio.play</code><span class="kind">function</span></h3>
+<p class="summary">Ask the host to play one sound file from the package.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>name</code></td><td>string</td><td>no</td><td>Relative path inside the package, for example &quot;sounds/click.ogg&quot;.</td></tr>
+<tr><td><code>opts</code></td><td>table</td><td>yes</td><td>volume (number, 0 to 1, default 1.0) and looping (boolean, default false).</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> integer handle, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>PERMISSION_DENIED</code> the audio permission is off</li>
+<li><code>UNSUPPORTED</code> this build has no audio capability</li>
+<li><code>NOT_FOUND</code> the package has no such file</li>
+<li><code>INVALID_ARGUMENT</code> volume is not between 0 and 1</li>
+<li><code>IO</code> the host could not start the sound</li>
+</ul>
+<span class="tag perm">permission: audio</span><span class="tag cap">capability: audio</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>local handle, why = Larp.Audio.play(&quot;sounds/click.ogg&quot;, { volume = 0.8 })
+if not handle then
+    Larp.Log.warn(&quot;no sound: &quot; .. why)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.Audio.stop" data-text="larp.audio.stop stop one sound this mod started. true or nil and a reason string handle integer invalid_handle no sound with this handle permission_denied the audio permission is off unsupported this build has no audio capability audio">
+<h3><code class="sig">Larp.Audio.stop</code><span class="kind">function</span></h3>
+<p class="summary">Stop one sound this mod started.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>handle</code></td><td>integer</td><td>no</td><td>The value that play returned.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> true, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_HANDLE</code> no sound with this handle</li>
+<li><code>PERMISSION_DENIED</code> the audio permission is off</li>
+<li><code>UNSUPPORTED</code> this build has no audio capability</li>
+</ul>
+<span class="tag perm">permission: audio</span><span class="tag cap">capability: audio</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>local handle = Larp.Audio.play(&quot;sounds/click.ogg&quot;)
+if handle then
+    Larp.Audio.stop(handle)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.Audio.setMasterVolume" data-text="larp.audio.setmastervolume set the master volume for the sounds this mod plays. true or nil and a reason string volume number invalid_argument volume is not between 0 and 1 permission_denied the audio permission is off unsupported this build has no audio capability audio">
+<h3><code class="sig">Larp.Audio.setMasterVolume</code><span class="kind">function</span></h3>
+<p class="summary">Set the master volume for the sounds this mod plays.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>volume</code></td><td>number</td><td>no</td><td>0.0 to 1.0.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> true, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> volume is not between 0 and 1</li>
+<li><code>PERMISSION_DENIED</code> the audio permission is off</li>
+<li><code>UNSUPPORTED</code> this build has no audio capability</li>
+</ul>
+<span class="tag perm">permission: audio</span><span class="tag cap">capability: audio</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Audio.setMasterVolume(0.25)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Audio.masterVolume" data-text="larp.audio.mastervolume return the current master volume. number 0.0 to 1.0">
+<h3><code class="sig">Larp.Audio.masterVolume</code><span class="kind">function</span></h3>
+<p class="summary">Return the current master volume.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> number: 0.0 to 1.0</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;volume &quot; .. Larp.Audio.masterVolume())</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Audio" data-text="larp.audio ask the host to play a sound. no game hook exists yet so nothing is heard. table audio">
+<h3>Larp.Audio</h3>
+<p class="summary">Ask the host to play a sound. No game hook exists yet, so nothing is heard.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<span class="tag perm">permission: audio</span><span class="tag cap">capability: audio</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Audio.setMasterVolume(0.5)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.UI">
+<h2>Larp.UI</h2>
+<p class="lead">Ask the host for an interaction prompt. No game hook exists yet, so nothing is drawn.</p>
+<article class="entry" id="Larp.UI.prompt" data-text="larp.ui.prompt register one prompt and get its id. integer prompt id or nil and a reason string spec table invalid_argument the label or the distance is out of range permission_denied the ui.prompts permission is off unsupported this build has no prompt capability ui.prompts">
+<h3><code class="sig">Larp.UI.prompt</code><span class="kind">function</span></h3>
+<p class="summary">Register one prompt and get its id.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>spec</code></td><td>table</td><td>no</td><td>label (string, 1 to 80 characters), distance (number, 0 to 50), on_activate (function).</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> integer prompt id, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> the label or the distance is out of range</li>
+<li><code>PERMISSION_DENIED</code> the ui.prompts permission is off</li>
+<li><code>UNSUPPORTED</code> this build has no prompt capability</li>
+</ul>
+<span class="tag perm">permission: ui.prompts</span><span class="tag cap">capability: ui.prompts</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>local id, why = Larp.UI.prompt({
+    label = &quot;Open door&quot;,
+    distance = 2.5,
+    on_activate = function() Larp.Log.info(&quot;opened&quot;) end,
+})</code></pre></div>
+</article>
+<article class="entry" id="Larp.UI.removePrompt" data-text="larp.ui.removeprompt remove one prompt this mod registered. true or nil and a reason string id integer invalid_handle no prompt with this id permission_denied the ui.prompts permission is off unsupported this build has no prompt capability ui.prompts">
+<h3><code class="sig">Larp.UI.removePrompt</code><span class="kind">function</span></h3>
+<p class="summary">Remove one prompt this mod registered.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>id</code></td><td>integer</td><td>no</td><td>The value that prompt returned.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> true, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_HANDLE</code> no prompt with this id</li>
+<li><code>PERMISSION_DENIED</code> the ui.prompts permission is off</li>
+<li><code>UNSUPPORTED</code> this build has no prompt capability</li>
+</ul>
+<span class="tag perm">permission: ui.prompts</span><span class="tag cap">capability: ui.prompts</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>local id = Larp.UI.prompt({ label = &quot;Open door&quot;, distance = 2, on_activate = function() end })
+if id then
+    Larp.UI.removePrompt(id)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.UI.prompts" data-text="larp.ui.prompts list the prompts this mod registered. table one table per prompt with id label and distance">
+<h3><code class="sig">Larp.UI.prompts</code><span class="kind">function</span></h3>
+<p class="summary">List the prompts this mod registered.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> table[]: one table per prompt, with id, label and distance</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>for _, prompt in ipairs(Larp.UI.prompts()) do
+    Larp.Log.info(prompt.label)
+end</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.UI" data-text="larp.ui ask the host for an interaction prompt. no game hook exists yet so nothing is drawn. table ui.prompts">
+<h3>Larp.UI</h3>
+<p class="summary">Ask the host for an interaction prompt. No game hook exists yet, so nothing is drawn.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<span class="tag perm">permission: ui.prompts</span><span class="tag cap">capability: ui.prompts</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(#Larp.UI.prompts() .. &quot; prompts&quot;)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Config">
+<h2>Larp.Config</h2>
+<p class="lead">Read-only copy of the mod&#39;s own config.toml, taken at load. It has no functions.</p>
+<article class="entry table-entry" id="Larp.Config" data-text="larp.config read-only copy of the mod s own config.toml taken at load. it has no functions. table empty when the mod has no config.toml">
+<h3>Larp.Config</h3>
+<p class="summary">Read-only copy of the mod&#39;s own config.toml, taken at load. It has no functions.</p>
+<p class="returns"><strong>Holds:</strong> table, empty when the mod has no config.toml</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local speed = Larp.Config.speed or 1.0
+Larp.Log.info(&quot;speed &quot; .. tostring(speed))</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Diagnostics">
+<h2>Larp.Diagnostics</h2>
+<p class="lead">Counters for this mod, for a status line or a bug report.</p>
+<article class="entry" id="Larp.Diagnostics.info" data-text="larp.diagnostics.info return the counters and the build facts of this mod. table mod_id version api_version errors timers subscriptions sounds prompts capabilities">
+<h3><code class="sig">Larp.Diagnostics.info</code><span class="kind">function</span></h3>
+<p class="summary">Return the counters and the build facts of this mod.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> table: mod_id, version, api_version, errors, timers, subscriptions, sounds, prompts, capabilities</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local info = Larp.Diagnostics.info()
+Larp.Log.info(info.mod_id .. &quot; has &quot; .. info.errors .. &quot; errors&quot;)</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Diagnostics" data-text="larp.diagnostics counters for this mod for a status line or a bug report. table">
+<h3>Larp.Diagnostics</h3>
+<p class="summary">Counters for this mod, for a status line or a bug report.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;errors &quot; .. Larp.Diagnostics.info().errors)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Globals">
+<h2>Globals</h2>
+<p class="lead"></p>
+<article class="entry" id="print" data-text="print write one line to the log at info level. it replaces the lua print. nil message any">
+<h3><code class="sig">print</code><span class="kind">function</span></h3>
+<p class="summary">Write one line to the log at info level. It replaces the Lua print.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>message</code></td><td>any</td><td>no</td><td>Text to log.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>print(&quot;hello from the mod&quot;)</code></pre></div>
+</article>
+</section>
+</main>
+</div>
+<footer>Generated by larphook-apidoc from crates/larphook-lua/src/api.rs. Do not edit this file.</footer>
+<script>
+(function () {
+  var box = document.getElementById('filter');
+  var entries = Array.prototype.slice.call(document.querySelectorAll('article.entry'));
+  var links = Array.prototype.slice.call(document.querySelectorAll('nav a[data-nav]'));
+  var groups = Array.prototype.slice.call(document.querySelectorAll('section.group'));
+  var count = document.getElementById('count');
+  function shown(text, query) {
+    return text.indexOf(query) !== -1;
+  }
+  function apply() {
+    var query = box.value.trim().toLowerCase();
+    var visible = 0;
+    entries.forEach(function (entry) {
+      var hit = query === '' || shown(entry.getAttribute('data-text'), query);
+      entry.hidden = !hit;
+      if (hit) { visible += 1; }
+    });
+    links.forEach(function (link) {
+      link.hidden = !(query === '' || shown(link.getAttribute('data-nav'), query));
+    });
+    groups.forEach(function (group) {
+      var any = group.querySelector('article.entry:not([hidden])');
+      group.hidden = !any;
+    });
+    count.textContent = query === '' ? '' : visible + ' of ' + entries.length + ' entries';
+  }
+  box.addEventListener('input', apply);
+  document.querySelectorAll('.copy').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var code = button.parentElement.querySelector('code').textContent;
+      var label = button;
+      function done() {
+        label.textContent = 'Copied';
+        setTimeout(function () { label.textContent = 'Copy'; }, 1200);
+      }
+      function fallback() {
+        var area = document.createElement('textarea');
+        area.value = code;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.top = '0';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        try { document.execCommand('copy'); done(); } catch (error) { label.textContent = 'Select it'; }
+        document.body.removeChild(area);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(done, fallback);
+      } else {
+        fallback();
+      }
+    });
+  });
+  apply();
+})();
+</script>
+</body>
+</html>
