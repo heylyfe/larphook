@@ -299,6 +299,7 @@ fn json_has_a_fixed_shape() {
     assert_eq!(
         entry_keys,
         [
+            "disabled",
             "folder",
             "id",
             "loader",
@@ -312,6 +313,7 @@ fn json_has_a_fixed_shape() {
     );
     assert_eq!(good["id"], "example.good");
     assert_eq!(good["loads"], true);
+    assert_eq!(good["disabled"], false);
     assert_eq!(good["reason"], serde_json::Value::Null);
     assert_eq!(good["signature"]["state"], "trusted");
     assert!(good["signature"]["key"].is_string());
@@ -329,6 +331,7 @@ fn json_has_a_fixed_shape() {
     assert_eq!(summary["total"], 2);
     assert_eq!(summary["loads"], 1);
     assert_eq!(summary["refused"], 1);
+    assert_eq!(summary["off"], 0);
 }
 
 #[test]

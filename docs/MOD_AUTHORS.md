@@ -236,10 +236,19 @@ of the same 32 bytes. It checks that the bytes are an ed25519 key before it
 writes anything, and it refuses a key that is already trusted. Use one signing
 key for all your packages: one entry then trusts every package you sign.
 
+### When a player turns your mod off
+
+A player can run `larphook-cli disable <mod id>` to stop one mod without
+removing it. That command writes the id to `[mods] disabled` in the loader's
+`config.toml`; your package folder is not touched, and no file in it changes.
+The loader then skips your mod and writes one log line. `ls` shows it as
+`off (disabled by you)`, and `larphook-cli enable <mod id>` turns it back on. A
+mod the player turned off on purpose does not make `ls` exit with 2.
+
 ## Check your package before you ship
 
 `larphook-cli ls` reads every package in a Larp folder and says what each one
-asks for and whether it would load now:
+asks for and whether it would load now, or says `off (disabled by you)`:
 
 ```text
 larphook-cli ls C:\Larp

@@ -35,7 +35,7 @@ pub struct InstallOptions {
 ///
 /// A turned-off package lives in a folder whose name starts with
 /// `.disabled-`; the id still comes from its `mod.toml`.
-fn existing(layout: &Layout, id: &str) -> Option<(PathBuf, bool)> {
+pub(crate) fn existing(layout: &Layout, id: &str) -> Option<(PathBuf, bool)> {
     let entries = fs::read_dir(layout.packages_dir()).ok()?;
     let mut found = None;
     for entry in entries.flatten() {

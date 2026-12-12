@@ -1,6 +1,0 @@
-    assert_eq!(
-        fs::read_to_string(config_path(&root)).unwrap(),
-        "this is not toml ="
-    );
-}
-''')

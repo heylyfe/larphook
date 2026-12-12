@@ -144,6 +144,21 @@ report as `unknown key` (or, with `signature = "require"`, will not load).
 Saving writes a temporary file next to the store and moves it into place in
 one step, so an interrupted write leaves the old store intact.
 
+## Turning one mod off
+
+`larphook-cli disable <mod id>` adds one id to `[mods] disabled` in
+`<Larp>/mods/LarpHook/config.toml`, and `larphook-cli enable <mod id>` removes
+it. Those are the only writes: the command does not touch the package folder,
+the storage folder, the trust store or any other setting in the config. It
+parses the config first and refuses, with the file left as it was, when the
+config has a problem; the rest of the config is written back unchanged.
+
+The loader reads the list at start and skips those ids, so a turned-off mod is
+still installed and can be turned on again. `ls` prints
+`off (disabled by you)` for it and does not count it as a failure, because you
+turned it off on purpose. A mod turned off this way cannot run either: the
+loader never opens its script.
+
 ## Rules for a new block
 
 1. Prefer safe code. A new block needs a reason that this list can state in one

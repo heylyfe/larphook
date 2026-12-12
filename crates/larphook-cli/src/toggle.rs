@@ -1,3 +1,8 @@
+//! `larphook-cli disable` and `larphook-cli enable`: turn one mod off or on.
+//!
+//! The state lives in `config.toml`, in `[mods] disabled`, because that is what
+//! the loader already reads. Nothing inside the package folder changes, so the
+//! mod stays installed and can be turned on again. The config is written with
 //! `Config::save_atomic`: a temporary file first, then one move, so a
 //! half-written config cannot happen and a failed move leaves the old file.
 
@@ -89,24 +94,3 @@ fn read_config(layout: &Layout) -> Result<Config, String> {
             )
         })
 }
-''')
-create("crates/larphook-cli/tests/toggle.rs", r'''//! `larphook-cli disable` and `larphook-cli enable`: turn one mod off and on.
-//!
-//! Every test runs the real binary against a temporary Larp folder, because
-//! that is what a player types.
-
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-struct Run {
-    text: String,
-    code: i32,
-}
-
-fn cli(args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_larphook-cli"))
-        .args(args)
-        .output()
-        .expect("the cli binary runs");
-    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();

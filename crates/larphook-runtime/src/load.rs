@@ -156,6 +156,19 @@ pub(crate) fn load_packages(
         }
         match ModManifest::load(&manifest_path) {
             Ok(manifest) => {
+                if config.mods.disabled.iter().any(|id| id == manifest.id()) {
+                    logger.log(
+                        LogLevel::Info,
+                        "packages",
+                        Some(manifest.id()),
+                        None,
+                        &format!(
+                            "you turned this mod off in config.toml, so it is not loaded. To fix: run `larphook-cli enable {}`.",
+                            manifest.id()
+                        ),
+                    );
+                    continue;
+                }
                 if let Err(error) =
                     check_signature(signature_policy, trust, manifest.id(), &path, logger)
                 {

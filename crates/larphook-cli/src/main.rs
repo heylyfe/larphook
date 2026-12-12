@@ -13,6 +13,7 @@ mod ls;
 mod mock;
 mod package_state;
 mod run;
+mod toggle;
 mod trust;
 
 use clap::{Parser, Subcommand};
@@ -124,6 +125,16 @@ enum Command {
         /// Install an older version over a newer one.
         #[arg(long)]
         force: bool,
+    },
+    /// Turn one installed mod off, in the loader config. Its files stay.
+    Disable {
+        /// The mod id to turn off.
+        id: String,
+    },
+    /// Turn a mod back on.
+    Enable {
+        /// The mod id to turn on.
+        id: String,
     },
     /// Remove an installed mod folder and its storage folder.
     Uninstall {
@@ -315,6 +326,8 @@ fn main() -> ExitCode {
                 json,
             });
         }
+        Command::Disable { id } => toggle::disable(&cli.root, &id).map_err(Into::into),
+        Command::Enable { id } => toggle::enable(&cli.root, &id).map_err(Into::into),
         Command::Install { file, yes, force } => install::install(install::InstallOptions {
             root: cli.root.clone(),
             file,

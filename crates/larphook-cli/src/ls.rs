@@ -55,6 +55,9 @@ struct Entry {
     signature: Option<(String, Option<String>)>,
     permissions: Vec<String>,
     loads: bool,
+    /// The player turned this mod off with `larphook-cli disable`, so it would
+    /// not load on purpose. Such a mod does not count as a failure.
+    disabled: bool,
     reason: Option<String>,
 }
 
@@ -69,6 +72,7 @@ impl Entry {
             signature: None,
             permissions: Vec::new(),
             loads: false,
+            disabled: false,
             reason: Some(reason),
         }
     }
@@ -87,6 +91,7 @@ impl Entry {
             "signature": signature,
             "permissions": self.permissions,
             "loads": self.loads,
+            "disabled": self.disabled,
             "reason": self.reason,
         })
     }
@@ -146,8 +151,13 @@ fn read_folder(
         signature: Some((word.to_owned(), key)),
         permissions: permission_names(&manifest.permissions),
         loads: true,
+        disabled: config.mods.disabled.iter().any(|id| id == manifest.id()),
         reason: None,
     };
+    if entry.disabled {
+        entry.loads = false;
+        return entry;
+    }
     if policy != SignaturePolicy::Off
         && let SignatureDecision::Refuse(error) = apply_policy(policy, manifest.id(), &state)
     {
@@ -212,8 +222,13 @@ fn read_archive(
         signature: Some((word.to_owned(), key)),
         permissions: permission_names(&manifest.permissions),
         loads: true,
+        disabled: config.mods.disabled.iter().any(|id| id == manifest.id()),
         reason: None,
     };
+    if entry.disabled {
+        entry.loads = false;
+        return entry;
+    }
     if policy != SignaturePolicy::Off
         && let SignatureDecision::Refuse(error) = apply_policy(policy, manifest.id(), &state)
     {
@@ -295,18 +310,34 @@ fn print_plain(layout: &Layout, policy: SignaturePolicy, config: &Config, entrie
         if !entry.permissions.is_empty() {
             println!("  permissions  {}", entry.permissions.join(", "));
         }
-        println!("  loads now    {}", if entry.loads { "yes" } else { "no" });
+        if entry.disabled {
+            println!("  loads now    off (disabled by you)");
+        } else {
+            println!("  loads now    {}", if entry.loads { "yes" } else { "no" });
+        }
         if let Some(reason) = &entry.reason {
             println!("  reason       {reason}");
         }
     }
-    let refused = entries.iter().filter(|entry| !entry.loads).count();
+    let off = entries.iter().filter(|entry| entry.disabled).count();
+    let refused = entries
+        .iter()
+        .filter(|entry| !entry.loads && !entry.disabled)
+        .count();
     println!();
-    println!(
-        "{} package(s): {} would load, {refused} would not",
-        entries.len(),
-        entries.len() - refused
-    );
+    if off == 0 {
+        println!(
+            "{} package(s): {} would load, {refused} would not",
+            entries.len(),
+            entries.len() - refused
+        );
+    } else {
+        println!(
+            "{} package(s): {} would load, {refused} would not, {off} off",
+            entries.len(),
+            entries.len() - refused - off
+        );
+    }
 }
 
 fn print_json(
@@ -315,7 +346,11 @@ fn print_json(
     config: &Config,
     entries: &[Entry],
 ) -> String {
-    let refused = entries.iter().filter(|entry| !entry.loads).count();
+    let off = entries.iter().filter(|entry| entry.disabled).count();
+    let refused = entries
+        .iter()
+        .filter(|entry| !entry.loads && !entry.disabled)
+        .count();
     let document = json!({
         "root": layout.root().display().to_string(),
         "packages_dir": layout.packages_dir().display().to_string(),
@@ -327,8 +362,9 @@ fn print_json(
         "packages": entries.iter().map(Entry::to_json).collect::<Vec<_>>(),
         "summary": {
             "total": entries.len(),
-            "loads": entries.len() - refused,
+            "loads": entries.len() - refused - off,
             "refused": refused,
+            "off": off,
         },
     });
     serde_json::to_string_pretty(&document).unwrap_or_else(|_| "{}".to_owned())
@@ -336,8 +372,9 @@ fn print_json(
 
 /// `larphook-cli ls`: print every package and why it would not load.
 ///
-/// Exit code 0 when every package would load, 2 when at least one would not,
-/// so a script can use it as a check.
+/// Exit code 0 when every package that is on would load, 2 when at least one
+/// would not, so a script can use it as a check. A mod the player turned off
+/// does not set the exit code: it would not load on purpose, and `ls` says so.
 pub fn run(options: Options) -> ExitCode {
     let layout = Layout::new(&options.root);
     let entries = match read_entries(&layout) {
@@ -357,9 +394,9 @@ pub fn run(options: Options) -> ExitCode {
     } else {
         print_plain(&layout, policy, &config, &entries);
     }
-    if entries.iter().all(|entry| entry.loads) {
-        ExitCode::SUCCESS
-    } else {
+    if entries.iter().any(|entry| !entry.loads && !entry.disabled) {
         ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
     }
 }
