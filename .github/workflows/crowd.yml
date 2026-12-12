@@ -16,44 +16,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: freebuff/crowd
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
       - name: Unpack
         run: |
           set -e
-          cat .crowdparts/part00.txt .crowdparts/part01.txt .crowdparts/part02.txt | tr -d '\n' | base64 -d > /tmp/payload.tar.xz
+          mkdir -p /tmp/parts
+          for i in 00 01 02; do git show 359b27da6f9ed3483f90d120db524d7ae9ae01ff:.crowdparts/part$i.txt > /tmp/parts/part$i.txt; done
+          cat /tmp/parts/part00.txt /tmp/parts/part01.txt /tmp/parts/part02.txt | tr -d '\n' | base64 -d > /tmp/payload.tar.xz
           echo "27a06fba05e09abd60eaf79575273f194fd3e1f928e2497223031d3d25a725ac  /tmp/payload.tar.xz" | sha256sum -c -
           tar -xJf /tmp/payload.tar.xz -C .
-          rm -rf .crowdparts
+          rm -f .crowd-debug.md
       - name: Apply the edits
         run: |
-          if python3 .multisetup/edit.py > /tmp/apply.log 2>&1; then
-            cat /tmp/apply.log
-            exit 0
-          fi
-          {
-            echo "# apply failed"
-            cat /tmp/apply.log
-            echo
-            echo "## git hash-object of the files on the branch"
-            git hash-object crates/larphook-lua/src/lib.rs crates/larphook-runtime/src/lib.rs crates/larphook-cli/src/main.rs 2>&1
-            echo
-            echo "## anchors in crates/larphook-lua/src/lib.rs"
-            grep -n 'pub mod api;\|pub mod site;\|self.lua.load(&source)\|take_activated\|function.call::<()>\|pub fn unload\|fn pump_frame\|fn pump_prompts\|fn pump_events\|fn invoke' crates/larphook-lua/src/lib.rs | head -40
-            echo
-            echo "## anchors in crates/larphook-runtime/src/lib.rs"
-            grep -n 'pub enum Startup\|fn poll_changes\|Hot reload only' crates/larphook-runtime/src/lib.rs | head -20
-            echo
-            echo "## anchors in crates/larphook-cli/src/main.rs"
-            grep -n 'folder\|Mock {' crates/larphook-cli/src/main.rs | head -20
-          } > .crowd-debug.md
-          git config user.name "larphook robot"
-          git config user.email "robot@users.noreply.github.com"
-          git add -A
-          git commit -m "Debug the edit failure [bot-push]"
-          git push origin HEAD:freebuff/crowd
-          exit 1
+          set -e
+          python3 .multisetup/apply.py
+          git status --short
       - name: Format and write the pages
         run: |
           cargo fmt --all
