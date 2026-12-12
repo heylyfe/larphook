@@ -1,0 +1,46 @@
+name: Mock
+
+# Temporary: applies the mock piece on the branch, then pushes the commit.
+on:
+  push:
+    branches: [freebuff/mock]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    if: "!contains(github.event.head_commit.message, '[bot-push]')"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/mock
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check the parts
+        run: |
+          echo "75c9b595b6f7808c43a6c8a1c7bece5f2520cf1a7d2804d0e7bcaaf4c28cf598  .mockbundle/part00" | sha256sum -c -
+          echo "b778aa287c8762550a277749011b13cb7856872dcd7c05c954a0b370c12e514a  .mockbundle/part01" | sha256sum -c -
+      - name: Unpack
+        run: |
+          set -e
+          cat .mockbundle/part00 .mockbundle/part01 | base64 -d > /tmp/payload.tar.xz
+          echo "8ad03ac0c13c5246d2a9e3f4ce6f0de74e960e54cb8d336739117fcb8976456e  /tmp/payload.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/payload.tar.xz -C .
+          rm -rf .mockbundle
+      - name: Apply the edits
+        run: python3 .mocksetup/edit.py
+      - name: Format and write the pages
+        run: |
+          cargo fmt --all
+          cargo run -q -p larphook-lua --bin larphook-apidoc
+      - name: Commit and push
+        run: |
+          git config user.name "larphook robot"
+          git config user.email "robot@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "Run a mod against a stand-in game [bot-push]"
+          git push origin HEAD:freebuff/mock
