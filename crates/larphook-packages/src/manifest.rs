@@ -111,16 +111,38 @@ pub struct Package {
 impl ModManifest {
     pub fn parse(text: &str) -> LarpResult<Self> {
         let manifest: Self = toml::from_str(text).map_err(|error| {
-            LarpError::new(ErrorCode::ManifestInvalid, format!("mod.toml: {error}"))
+            LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!(
+                    "mod.toml is not valid TOML: {}",
+                    one_line(&error.to_string())
+                ),
+            )
         })?;
         manifest.validate()?;
         Ok(manifest)
     }
 
+    /// Read one `mod.toml`. Every error names the file and says what to change.
     pub fn load(path: &Path) -> LarpResult<Self> {
-        let text = std::fs::read_to_string(path)
-            .map_err(LarpError::io(format!("could not read {}", path.display())))?;
-        Self::parse(&text)
+        let text = std::fs::read_to_string(path).map_err(LarpError::io(format!(
+            "{}: cannot be read. To fix: check that the file exists and the game can read it",
+            path.display()
+        )))?;
+        Self::parse(&text).map_err(|error| {
+            LarpError::new(
+                error.code,
+                if error.message.contains("To fix:") {
+                    format!("{}: {}", path.display(), error.message)
+                } else {
+                    format!(
+                        "{}: {}. To fix: correct mod.toml, then restart LarpCity.",
+                        path.display(),
+                        error.message
+                    )
+                },
+            )
+        })
     }
 
     pub fn id(&self) -> &str {
@@ -128,11 +150,11 @@ impl ModManifest {
     }
 
     pub fn version(&self) -> LarpResult<Version> {
-        Version::parse(&self.r#mod.version).map_err(|error| {
+        Version::parse(&self.r#mod.version).map_err(|_| {
             LarpError::new(
                 ErrorCode::ManifestInvalid,
                 format!(
-                    "{}: invalid version {}: {error}",
+                    "{}: mod.toml has version \"{}\", which is not a version. To fix: write it as 1.0.0.",
                     self.id(),
                     self.r#mod.version
                 ),
@@ -141,11 +163,11 @@ impl ModManifest {
     }
 
     pub fn larphook_requirement(&self) -> LarpResult<VersionReq> {
-        VersionReq::parse(&self.compatibility.larphook).map_err(|error| {
+        VersionReq::parse(&self.compatibility.larphook).map_err(|_| {
             LarpError::new(
                 ErrorCode::ManifestInvalid,
                 format!(
-                    "{}: invalid compatibility.larphook {}: {error}",
+                    "{}: compatibility.larphook = \"{}\" is not a version range. To fix: write it as \">=0.2.0, <1.0.0\".",
                     self.id(),
                     self.compatibility.larphook
                 ),
@@ -159,31 +181,55 @@ impl ModManifest {
             return Err(LarpError::new(
                 ErrorCode::ManifestInvalid,
                 format!(
-                    "{}: schema_version must be 1..={CURRENT_SCHEMA_VERSION}",
-                    self.id()
+                    "{}: mod.toml has schema_version {}, but this build reads 1..={CURRENT_SCHEMA_VERSION}. To fix: set schema_version = 1.",
+                    self.id(),
+                    self.schema_version
                 ),
             ));
         }
-        validate_mod_id(self.id())?;
+        validate_mod_id(self.id()).map_err(|error| {
+            LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!(
+                    "{}: the id in mod.toml is not valid ({}). To fix: use lowercase letters, digits, '.', '-' and '_', 1..=64 characters.",
+                    self.r#mod.name, error.message
+                ),
+            )
+        })?;
         self.version()?;
         self.larphook_requirement()?;
         if self.r#mod.name.trim().is_empty() || self.r#mod.name.len() > 80 {
             return Err(LarpError::new(
                 ErrorCode::ManifestInvalid,
-                format!("{}: name must be 1..=80 characters", self.id()),
+                format!(
+                    "{}: the name in mod.toml must be 1 to 80 characters. To fix: shorten it or fill the name field.",
+                    self.id()
+                ),
             ));
         }
         if self.r#mod.description.len() > 1000 {
             return Err(LarpError::new(
                 ErrorCode::ManifestInvalid,
-                format!("{}: description is longer than 1000 characters", self.id()),
+                format!(
+                    "{}: the description in mod.toml is longer than 1000 characters. To fix: shorten it.",
+                    self.id()
+                ),
             ));
         }
         if self.permissions.network {
             // Accepted by the schema, refused by the loader unless the user
             // enables security.allow_network_access.
         }
-        let entry = safe_join(Path::new("."), &self.r#mod.entry)?;
+        let entry = safe_join(Path::new("."), &self.r#mod.entry).map_err(|_| {
+            LarpError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "{}: the entry \"{}\" in mod.toml leaves the package folder. To fix: use a relative path such as main.lua.",
+                    self.id(),
+                    self.r#mod.entry
+                ),
+            )
+        })?;
         let extension = entry
             .extension()
             .and_then(|ext| ext.to_str())
@@ -193,15 +239,20 @@ impl ModManifest {
             ModType::Lua if extension != "lua" => {
                 return Err(LarpError::new(
                     ErrorCode::ManifestInvalid,
-                    format!("{}: a lua mod's entry must be a .lua file", self.id()),
+                    format!(
+                        "{}: entry \"{}\" is not a .lua file. To fix: set entry to the .lua file that starts the mod.",
+                        self.id(),
+                        self.r#mod.entry
+                    ),
                 ));
             }
             ModType::Native if extension != "dll" && extension != "asi" => {
                 return Err(LarpError::new(
                     ErrorCode::ManifestInvalid,
                     format!(
-                        "{}: a native mod's entry must be a .dll or .asi file",
-                        self.id()
+                        "{}: entry \"{}\" is not a .dll or .asi file. To fix: set entry to the native file that exports LarpHook_PluginInit.",
+                        self.id(),
+                        self.r#mod.entry
                     ),
                 ));
             }
@@ -211,30 +262,56 @@ impl ModManifest {
             validate_mod_id(name).map_err(|error| {
                 LarpError::new(
                     ErrorCode::ManifestInvalid,
-                    format!("{}: invalid dependency id: {}", self.id(), error.message),
+                    format!(
+                        "{}: \"{}\" is not a valid dependency id ({}). To fix: use lowercase letters, digits, '.', '-' and '_'.",
+                        self.id(),
+                        name,
+                        error.message
+                    ),
                 )
             })?;
             if name == self.id() {
                 return Err(LarpError::new(
                     ErrorCode::ManifestInvalid,
-                    format!("{}: cannot depend on itself", self.id()),
+                    format!(
+                        "{}: mod.toml lists the mod as its own dependency. To fix: remove \"{}\" from [dependencies].",
+                        self.id(),
+                        name
+                    ),
                 ));
             }
-            VersionReq::parse(requirement).map_err(|error| {
+            VersionReq::parse(requirement).map_err(|_| {
                 LarpError::new(
                     ErrorCode::ManifestInvalid,
-                    format!("{}: invalid requirement for {name}: {error}", self.id()),
+                    format!(
+                        "{}: the version range \"{}\" for {} is not valid. To fix: write a range such as ^1.0.0.",
+                        self.id(),
+                        requirement,
+                        name
+                    ),
                 )
             })?;
         }
         for (name, requirement) in &self.conflicts {
-            validate_mod_id(name)?;
-            VersionReq::parse(requirement).map_err(|error| {
+            validate_mod_id(name).map_err(|error| {
                 LarpError::new(
                     ErrorCode::ManifestInvalid,
                     format!(
-                        "{}: invalid conflict requirement for {name}: {error}",
-                        self.id()
+                        "{}: \"{}\" in [conflicts] is not a valid mod id ({}). To fix: use the other mod's id.",
+                        self.id(),
+                        name,
+                        error.message
+                    ),
+                )
+            })?;
+            VersionReq::parse(requirement).map_err(|_| {
+                LarpError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!(
+                        "{}: the conflict range \"{}\" for {} is not valid. To fix: write a range such as <2.0.0.",
+                        self.id(),
+                        requirement,
+                        name
                     ),
                 )
             })?;
@@ -248,7 +325,7 @@ impl ModManifest {
             return Err(LarpError::new(
                 ErrorCode::PermissionDenied,
                 format!(
-                    "{}: native packages are disabled (security.allow_native_packages)",
+                    "{}: mod.toml declares type = \"native\", but config.toml has security.allow_native_packages = false. To fix: set allow_native_packages = true in config.toml, or ship a Lua mod.",
                     self.id()
                 ),
             ));
@@ -257,13 +334,19 @@ impl ModManifest {
             return Err(LarpError::new(
                 ErrorCode::PermissionDenied,
                 format!(
-                    "{}: network access is disabled (security.allow_network_access)",
+                    "{}: mod.toml asks for network = true, but config.toml has security.allow_network_access = false. To fix: set allow_network_access = true in config.toml, or set network = false in mod.toml.",
                     self.id()
                 ),
             ));
         }
         Ok(())
     }
+}
+
+/// TOML errors can span several lines with a source snippet. One sentence is
+/// what the log and the player need.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -342,6 +425,17 @@ network = false
         );
         let error = ModManifest::parse(&text).unwrap_err();
         assert_eq!(error.code, ErrorCode::ManifestInvalid);
+    }
+
+    #[test]
+    fn a_syntax_error_is_one_readable_line() {
+        let error = ModManifest::parse("schema_version = 1\n[mod\nid = \"x\"").unwrap_err();
+        assert_eq!(error.code, ErrorCode::ManifestInvalid);
+        assert!(
+            error.message.starts_with("mod.toml is not valid TOML:"),
+            "{error}"
+        );
+        assert!(!error.message.contains('\n'), "{error}");
     }
 
     #[test]
