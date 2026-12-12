@@ -1,0 +1,109 @@
+    assert_eq!(names(&packages(&root)), Vec::<String>::new());
+}
+
+#[test]
+fn a_failed_move_leaves_the_old_mod_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    require_signatures(&root);
+    let (key, public) = keygen(dir.path(), "author");
+    let first = pack(&mod_folder(dir.path(), "example.good", "1.0.0", ""));
+    sign(&first, &key);
+    trust(&root, &public);
+    assert_eq!(install(&root, &first, &[]).code, 0);
+
+    // The backup folder cannot be made, so the old version cannot be moved
+    // out of the way and the new one must not replace it.
+    fs::write(packages(&root).join(".backup"), b"not a folder").unwrap();
+    let second = pack(&mod_folder(dir.path(), "example.good", "2.0.0", ""));
+    sign(&second, &key);
+
+    let run = install(&root, &second, &[]);
+    assert_ne!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("not installed"), "{}", run.text);
+    assert_eq!(
+        installed_version(&root, "example.good"),
+        "1.0.0",
+        "the old version must stay"
+    );
+    assert!(installed(&root, "example.good").join("main.lua").is_file());
+    assert_no_leftovers(&root);
+}
+
+#[test]
+fn an_older_version_is_refused_then_forced() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    require_signatures(&root);
+    let (key, public) = keygen(dir.path(), "author");
+    let newer = pack(&mod_folder(dir.path(), "example.good", "1.2.0", ""));
+    sign(&newer, &key);
+    trust(&root, &public);
+    assert_eq!(install(&root, &newer, &[]).code, 0);
+    let older = pack(&mod_folder(dir.path(), "example.good", "1.0.0", ""));
+    sign(&older, &key);
+
+    let refused = install(&root, &older, &[]);
+    assert_ne!(refused.code, 0, "{}", refused.text);
+    assert!(refused.text.contains("1.2.0"), "{}", refused.text);
+    assert!(refused.text.contains("1.0.0"), "{}", refused.text);
+    assert!(refused.text.contains("--force"), "{}", refused.text);
+    assert_eq!(installed_version(&root, "example.good"), "1.2.0");
+
+    let forced = install(&root, &older, &["--force"]);
+    assert_eq!(forced.code, 0, "{}", forced.text);
+    assert!(
+        forced.text.contains("updated example.good"),
+        "{}",
+        forced.text
+    );
+    assert!(
+        forced.text.contains("previous     1.2.0"),
+        "{}",
+        forced.text
+    );
+    assert_eq!(installed_version(&root, "example.good"), "1.0.0");
+    assert_no_leftovers(&root);
+}
+
+#[test]
+fn uninstall_removes_the_folder_and_the_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    require_signatures(&root);
+    let (key, public) = keygen(dir.path(), "author");
+    let file = pack(&mod_folder(dir.path(), "example.good", "1.0.0", ""));
+    sign(&file, &key);
+    trust(&root, &public);
+    assert_eq!(install(&root, &file, &[]).code, 0);
+    let storage = root.join("mods/LarpHook/data/example.good");
+    fs::create_dir_all(&storage).unwrap();
+    fs::write(storage.join("store.json"), b"{}").unwrap();
+
+    let run = uninstall(&root, "example.good");
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text
+            .contains("removed example.good  \"Example Mod\" 1.0.0"),
+        "{}",
+        run.text
+    );
+    assert!(run.text.contains("storage      "), "{}", run.text);
+    assert!(!installed(&root, "example.good").exists());
+    assert!(!storage.exists());
+}
+
+#[test]
+fn uninstall_of_a_missing_mod_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+
+    let run = uninstall(&root, "example.none");
+    assert_ne!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text.contains("example.none is not installed"),
+        "{}",
+        run.text
+    );
+    assert_eq!(names(&packages(&root)), Vec::<String>::new());
+}
