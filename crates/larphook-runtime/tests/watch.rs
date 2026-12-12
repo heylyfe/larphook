@@ -1,5 +1,5 @@
-//! Development-mode hot reload uses a file watcher, not a timer. These tests
-//! change files on disk and wait for the runtime to act.
+//! Hot reload uses a file watcher, not a timer. These tests turn it on in
+//! `compatibility.toml`, change files on disk and wait for the runtime to act.
 
 use std::fs;
 use std::path::Path;
@@ -25,20 +25,25 @@ fn build_info() -> BuildInfo {
     }
 }
 
-/// A development-mode installation with one Lua mod. `main` is the script.
+/// An installation with one Lua mod. `main` is the script. The compatibility
+/// file is written only when hot reload is on, so the off case proves the
+/// default.
 fn install(
-    development_mode: bool,
+    hot_reload: bool,
     id: &str,
     main: &str,
 ) -> (tempfile::TempDir, Layout, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let layout = Layout::new(dir.path());
     layout.ensure_dirs().unwrap();
-    fs::write(
-        layout.config_path(),
-        format!("[framework]\nenabled = true\ndevelopment_mode = {development_mode}\n"),
-    )
-    .unwrap();
+    fs::write(layout.config_path(), "[framework]\nenabled = true\n").unwrap();
+    if hot_reload {
+        fs::write(
+            layout.larphook_dir().join("compatibility.toml"),
+            "schema_version = 1\nhot_reload = true\n[build]\nrelease = \"v1.3.1-amd-rc.4\"\narchitecture = \"x86_64\"\nadapter_version = \"0.2.0\"\n",
+        )
+        .unwrap();
+    }
     let package = layout.packages_dir().join(id);
     fs::create_dir_all(&package).unwrap();
     fs::write(
@@ -167,7 +172,7 @@ fn a_deleted_mod_is_unloaded() {
 }
 
 #[test]
-fn nothing_is_watched_outside_development_mode() {
+fn nothing_is_watched_when_hot_reload_is_off() {
     let (_dir, layout, package) = install(false, "example.watch", "Larp.Log.info('one')");
     let mut runtime = run(layout.clone());
     runtime.tick(0);
