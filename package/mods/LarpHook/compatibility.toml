@@ -13,6 +13,17 @@ signature = "warn"
 # differs; a missing larp.exe only warns. An empty hash skips the check.
 exe_hash = "warn"
 
+# Hot reload: false for players. Set true while you write a mod: a changed Lua
+# package is reloaded after 300 ms of quiet. A reload restarts the mod, so keep
+# it off for normal play.
+hot_reload = false
+
+# Log rotation: a new file when the current one reaches the size cap, and how
+# many old files stay. The default keeps at most 4 files of 4 MiB.
+[logging]
+max_file_size_mb = 4
+retained_files = 3
+
 [build]
 release = "v1.3.1-amd-rc.4"
 architecture = "x86_64"
