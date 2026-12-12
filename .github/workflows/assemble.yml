@@ -20,7 +20,9 @@ jobs:
           cat .payload/inst0 .payload/inst1 .payload/inst2 > crates/larphook-cli/src/install.rs
           cat .payload/tinst0 .payload/tinst1 .payload/tinst2 > crates/larphook-cli/tests/install.rs
           cat .payload/app0 .payload/app1 .payload/app2 > /tmp/apply.py
+          cat .payload/fix0 > /tmp/fix.py
           python3 /tmp/apply.py
+          python3 /tmp/fix.py
       - name: Format, pages and checks
         run: |
           set -eu
