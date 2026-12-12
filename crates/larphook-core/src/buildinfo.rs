@@ -123,6 +123,29 @@ impl fmt::Display for ExeHashPolicy {
     }
 }
 
+/// Log rotation settings from `compatibility.toml`.
+///
+/// The defaults keep at most four files of 4 MiB each, so a long session
+/// cannot fill the disk. A player can change them without touching
+/// `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CompatibilityLogging {
+    /// Rotate when the current file reaches this size.
+    pub max_file_size_mb: u64,
+    /// How many older files stay after a rotation. `log.1` is the newest.
+    pub retained_files: u32,
+}
+
+impl Default for CompatibilityLogging {
+    fn default() -> Self {
+        Self {
+            max_file_size_mb: 4,
+            retained_files: 3,
+        }
+    }
+}
+
 /// The decision the executable hash policy produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExeHashDecision {
@@ -211,6 +234,13 @@ pub struct CompatibilityManifest {
     pub signature: SignaturePolicy,
     #[serde(default)]
     pub exe_hash: ExeHashPolicy,
+    /// Reload a Lua package when a file in it changes. Off unless the player
+    /// turns it on: a reload can restart a mod in the middle of an action.
+    #[serde(default)]
+    pub hot_reload: bool,
+    /// Log rotation for this installation.
+    #[serde(default)]
+    pub logging: CompatibilityLogging,
     pub build: BuildSection,
     #[serde(default)]
     pub capabilities: BTreeMap<String, bool>,
@@ -265,6 +295,18 @@ impl CompatibilityManifest {
             return Err(LarpError::new(
                 ErrorCode::ManifestInvalid,
                 "compatibility [build] needs release and architecture",
+            ));
+        }
+        if !(1..=1024).contains(&manifest.logging.max_file_size_mb) {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                "compatibility [logging] max_file_size_mb must be within 1..=1024",
+            ));
+        }
+        if !(1..=32).contains(&manifest.logging.retained_files) {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                "compatibility [logging] retained_files must be within 1..=32",
             ));
         }
         Ok(manifest)
@@ -438,6 +480,43 @@ vehicle_management = false
             "schema_version = 1\nsignature = \"maybe\"",
         );
         assert!(CompatibilityManifest::parse(&bad).is_err());
+    }
+
+    #[test]
+    fn hot_reload_is_off_and_log_rotation_has_safe_defaults() {
+        let manifest = CompatibilityManifest::parse(MANIFEST).unwrap();
+        assert!(!manifest.hot_reload, "a player must opt in to hot reload");
+        assert_eq!(manifest.logging.max_file_size_mb, 4);
+        assert_eq!(manifest.logging.retained_files, 3);
+    }
+
+    #[test]
+    fn hot_reload_and_log_rotation_parse_from_the_file() {
+        let text = MANIFEST.replace(
+            "schema_version = 1",
+            "schema_version = 1\nhot_reload = true\n[logging]\nmax_file_size_mb = 2\nretained_files = 1",
+        );
+        let manifest = CompatibilityManifest::parse(&text).unwrap();
+        assert!(manifest.hot_reload);
+        assert_eq!(manifest.logging.max_file_size_mb, 2);
+        assert_eq!(manifest.logging.retained_files, 1);
+    }
+
+    #[test]
+    fn log_rotation_values_outside_the_range_are_refused() {
+        for line in [
+            "max_file_size_mb = 0",
+            "max_file_size_mb = 2048",
+            "retained_files = 0",
+            "retained_files = 64",
+        ] {
+            let text = format!(
+                "schema_version = 1\n[logging]\n{line}\n[build]\nrelease = \"v1\"\narchitecture = \"x86_64\"\nadapter_version = \"0.2.0\"\n"
+            );
+            let error = CompatibilityManifest::parse(&text).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ManifestInvalid, "{line}");
+            assert!(error.message.contains("logging"), "{error}");
+        }
     }
 
     #[test]
