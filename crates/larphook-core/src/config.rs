@@ -23,6 +23,9 @@ pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
 /// key, which it does not collide with.
 pub const DEFAULT_TOGGLE_KEY: &str = "F8";
 
+/// Most mod ids `mods.disabled` may list.
+pub const MAX_DISABLED_MODS: usize = 4096;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -33,6 +36,7 @@ pub struct Config {
     pub lua: LuaConfig,
     pub ui: UiConfig,
     pub security: SecurityConfig,
+    pub mods: ModsConfig,
 }
 
 impl Default for Config {
@@ -45,6 +49,7 @@ impl Default for Config {
             lua: LuaConfig::default(),
             ui: UiConfig::default(),
             security: SecurityConfig::default(),
+            mods: ModsConfig::default(),
         }
     }
 }
@@ -147,6 +152,16 @@ impl Default for UiConfig {
     }
 }
 
+/// Which mods the player turned off. The loader skips every id listed here and
+/// leaves the package folder as it is, so `larphook-cli enable` can turn it
+/// back on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModsConfig {
+    /// Mod ids to skip, in sorted order.
+    pub disabled: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SecurityConfig {
@@ -224,6 +239,21 @@ impl Config {
             return Err(LarpError::invalid(
                 "logging.retained_files must be at most 32",
             ));
+        }
+        if self.mods.disabled.len() > MAX_DISABLED_MODS {
+            return Err(LarpError::invalid(format!(
+                "mods.disabled lists {} ids; the limit is {MAX_DISABLED_MODS}",
+                self.mods.disabled.len()
+            )));
+        }
+        let mut listed = std::collections::BTreeSet::new();
+        for id in &self.mods.disabled {
+            crate::paths::validate_mod_id(id)?;
+            if !listed.insert(id.as_str()) {
+                return Err(LarpError::invalid(format!(
+                    "mods.disabled lists {id} more than once"
+                )));
+            }
         }
         let key = self.ui.toggle_key.trim();
         if key.len() < 2 || key.len() > 16 || !key.chars().all(|c| c.is_ascii_alphanumeric()) {

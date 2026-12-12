@@ -56,6 +56,10 @@ name = "Install and remove"
 detail = "larphook-cli install puts a package in one step, after the checks ls shows; uninstall removes the mod folder and its storage folder."
 
 [[works]]
+name = "Turn one mod off"
+detail = "larphook-cli disable stops one mod in the loader config and leaves its files in place; enable turns it back on, and ls shows it as off (disabled by you)."
+
+[[works]]
 name = "Trust a key"
 detail = "larphook-cli trust list shows each trusted key and its fingerprint; trust add takes a key file or hex text, and trust remove names the mods that key signs."
 

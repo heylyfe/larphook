@@ -187,6 +187,29 @@ fn disabled_framework_starts_nothing() {
 }
 
 #[test]
+fn a_mod_the_player_turned_off_is_not_loaded() {
+    let dir = tempdir().unwrap();
+    let layout = layout_with_mod(&dir, "example.hud", "Larp.Log.info('loaded')");
+    let mut config = Config::default();
+    config.mods.disabled.push("example.hud".to_owned());
+    layout.ensure_dirs().unwrap();
+    config.save_atomic(&layout.config_path()).unwrap();
+    let Startup::Running(runtime) =
+        Runtime::start(layout.clone(), mock_host(), StartOptions::default()).unwrap()
+    else {
+        panic!()
+    };
+    assert!(runtime.report().loaded.is_empty());
+    assert!(
+        runtime.report().rejected.is_empty(),
+        "a mod you turned off on purpose is not a failure"
+    );
+    runtime.shutdown();
+    let text = std::fs::read_to_string(layout.log_path()).unwrap();
+    assert!(text.contains("you turned this mod off"), "{text}");
+}
+
+#[test]
 fn an_unclean_previous_session_is_reported() {
     let dir = tempdir().unwrap();
     let layout = layout_with_mod(&dir, "example.hud", "Larp.Log.info('loaded')");
