@@ -2,6 +2,7 @@
 //! accepted package to the script host or to the native plugin loader.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use larphook_core::buildinfo::SignaturePolicy;
 use larphook_core::config::Config;
@@ -9,7 +10,7 @@ use larphook_core::error::{ErrorCode, LarpResult};
 use larphook_core::logging::{LogLevel, Logger};
 use larphook_core::paths::{Layout, safe_join};
 use larphook_diagnostics::SessionTracker;
-use larphook_host::NativePluginLoader;
+use larphook_host::{GuardedPlugin, NativePluginLoader};
 use larphook_lua::{LuaLimits, ModPermissions, ScriptHost};
 use larphook_packages::{
     Candidate, ModManifest, ModType, Rejection, SignatureDecision, TrustStore, apply_policy,
@@ -31,7 +32,7 @@ pub(crate) fn mod_permissions(manifest: &ModManifest) -> ModPermissions {
 pub(crate) struct PackageLoader<'a> {
     pub(crate) layout: &'a Layout,
     pub(crate) config: &'a Config,
-    pub(crate) logger: &'a Logger,
+    pub(crate) logger: &'a Arc<Logger>,
     pub(crate) loader: &'a dyn NativePluginLoader,
     pub(crate) signature_policy: SignaturePolicy,
     pub(crate) trust: &'a TrustStore,
@@ -216,37 +217,44 @@ pub(crate) fn load_packages(
                         reason,
                     });
                 }
-                Ok(mut plugin) => match plugin.init(api()) {
-                    Err(reason) => {
-                        logger.log(
-                            LogLevel::Error,
-                            "packages",
-                            Some(id),
-                            Some(ErrorCode::InternalError),
-                            &format!("native init failed: {reason}"),
-                        );
-                        report.rejected.push(Rejection {
-                            id: id.clone(),
-                            code: ErrorCode::InternalError,
-                            reason: format!("native init failed: {reason}"),
-                        });
+                Ok(plugin) => {
+                    let mut plugin = GuardedPlugin::new(id.clone(), plugin, Arc::clone(logger));
+                    match plugin.init(api()) {
+                        Err(reason) => {
+                            // A panic is already logged once by the guard, with
+                            // the plugin id. Do not write a second line.
+                            if !plugin.is_failed() {
+                                logger.log(
+                                    LogLevel::Error,
+                                    "packages",
+                                    Some(id),
+                                    Some(ErrorCode::InternalError),
+                                    &format!("native init failed: {reason}"),
+                                );
+                            }
+                            report.rejected.push(Rejection {
+                                id: id.clone(),
+                                code: ErrorCode::InternalError,
+                                reason: format!("native init failed: {reason}"),
+                            });
+                        }
+                        Ok(()) => {
+                            let _ = session.loaded_mod(id);
+                            report.loaded.push(id.clone());
+                            logger.log(
+                                LogLevel::Info,
+                                "packages",
+                                Some(id),
+                                None,
+                                "native plugin loaded",
+                            );
+                            native.push(LoadedNative {
+                                id: id.clone(),
+                                plugin,
+                            });
+                        }
                     }
-                    Ok(()) => {
-                        let _ = session.loaded_mod(id);
-                        report.loaded.push(id.clone());
-                        logger.log(
-                            LogLevel::Info,
-                            "packages",
-                            Some(id),
-                            None,
-                            "native plugin loaded",
-                        );
-                        native.push(LoadedNative {
-                            id: id.clone(),
-                            plugin,
-                        });
-                    }
-                },
+                }
             }
             continue;
         }
