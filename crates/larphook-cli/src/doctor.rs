@@ -206,12 +206,15 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
                 report.ok(
                     "compatibility",
                     format!(
-                        "{}: build {} ({}), signature = {}, exe_hash = {}, {enabled} capability flag(s)",
+                        "{}: build {} ({}), signature = {}, exe_hash = {}, hot_reload = {}, log {} MiB x {} file(s), {enabled} capability flag(s)",
                         compatibility_path.display(),
                         manifest.build.release,
                         manifest.build.architecture,
                         manifest.signature,
-                        manifest.exe_hash
+                        manifest.exe_hash,
+                        manifest.hot_reload,
+                        manifest.logging.max_file_size_mb,
+                        manifest.logging.retained_files
                     ),
                 );
                 compatibility = Some(manifest);
@@ -419,13 +422,19 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
         );
     }
 
-    // ---- Last log lines
-    match fs::read_to_string(layout.log_path()) {
+    // ---- Last log lines, with the file size and the rotation in effect
+    let logging = compatibility
+        .as_ref()
+        .map(|manifest| manifest.logging)
+        .unwrap_or_default();
+    let log_path = layout.log_path();
+    match fs::read_to_string(&log_path) {
         Ok(text) => {
             let mut lines: Vec<&str> = text
                 .lines()
                 .filter(|line| !line.trim().is_empty())
                 .collect();
+            let size = fs::metadata(&log_path).map(|meta| meta.len()).unwrap_or(0);
             let start = lines.len().saturating_sub(5);
             let tail: Vec<String> = lines
                 .split_off(start)
@@ -435,16 +444,18 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
             report.ok(
                 "log",
                 format!(
-                    "last {} line(s) of {}",
-                    tail.len(),
-                    layout.log_path().display()
+                    "{} ({size} bytes), rotates at {} MiB, keeps {} old file(s); last {} line(s)",
+                    log_path.display(),
+                    logging.max_file_size_mb,
+                    logging.retained_files,
+                    tail.len()
                 ),
             );
             report.log_tail = tail;
         }
         Err(_) => report.warn(
             "log",
-            format!("{} is missing", layout.log_path().display()),
+            format!("{} is missing", log_path.display()),
             "Start LarpCity once so LarpHook writes its log, then run doctor again.",
         ),
     }
