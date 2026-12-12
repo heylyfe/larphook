@@ -89,7 +89,7 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
                 id,
                 code: ErrorCode::ManifestInvalid,
                 reason: format!(
-                    "duplicate mod id: {} and {} both declare it",
+                    "{} and {} both declare this mod id. To fix: remove one of the two package folders.",
                     by_id
                         .get(candidate.manifest.id())
                         .map(|c| c.path.display().to_string())
@@ -126,7 +126,9 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
                         &mut failed,
                         id,
                         ErrorCode::DependencyUnresolved,
-                        format!("needs LarpHook {requirement}, this build is {framework_version}"),
+                        format!(
+                            "it needs LarpHook {requirement}, but this build is {framework_version}. To fix: install a build that matches, or ask the author for an update."
+                        ),
                     );
                 }
             }
@@ -147,7 +149,9 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
                     &mut failed,
                     id,
                     ErrorCode::DependencyUnresolved,
-                    format!("required dependency {dependency} is not available"),
+                    format!(
+                        "its required dependency {dependency} could not be loaded. To fix: fix {dependency} first, then restart LarpCity."
+                    ),
                 );
                 continue;
             }
@@ -157,7 +161,9 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
                     &mut failed,
                     id,
                     ErrorCode::DependencyUnresolved,
-                    format!("required dependency {dependency} is not installed"),
+                    format!(
+                        "its required dependency {dependency} is not installed. To fix: install {dependency}, or remove it from [dependencies] in mod.toml."
+                    ),
                 );
                 continue;
             };
@@ -167,7 +173,9 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
                     &mut failed,
                     id,
                     ErrorCode::DependencyUnresolved,
-                    format!("required dependency {dependency} is disabled"),
+                    format!(
+                        "its required dependency {dependency} is disabled. To fix: run `larphook-cli mods enable {dependency}`."
+                    ),
                 );
                 continue;
             }
@@ -179,7 +187,9 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
                     &mut failed,
                     id,
                     ErrorCode::DependencyUnresolved,
-                    format!("requires {dependency} {requirement}, found {version}"),
+                    format!(
+                        "it needs {dependency} {requirement}, but version {version} is installed. To fix: install a matching {dependency}, or widen the range in mod.toml."
+                    ),
                 ),
                 Err(error) => failures(&mut result, &mut failed, id, error.code, error.message),
             }
@@ -197,7 +207,9 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
                     &mut failed,
                     id,
                     ErrorCode::DependencyUnresolved,
-                    format!("conflicts with {other} {version}"),
+                    format!(
+                        "it declares a conflict with {other} {version}, which is installed. To fix: remove {other}, or change [conflicts] in mod.toml."
+                    ),
                 );
             }
         }
@@ -218,7 +230,9 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
                         &mut failed,
                         id,
                         ErrorCode::DependencyUnresolved,
-                        format!("dependency {dependency} could not be loaded"),
+                        format!(
+                            "its dependency {dependency} could not be loaded. To fix: fix {dependency} first, then restart LarpCity."
+                        ),
                     );
                     changed = true;
                     break;
@@ -302,7 +316,10 @@ pub fn resolve(candidates: &[Candidate], framework_version: &Version) -> Resolut
             result.rejections.push(Rejection {
                 id: id.clone(),
                 code: ErrorCode::DependencyUnresolved,
-                reason: format!("circular dependency through {}", names.join(" -> ")),
+                reason: format!(
+                    "circular dependency through {}. To fix: remove one of these lines from [dependencies] in mod.toml.",
+                    names.join(" -> ")
+                ),
             });
         }
     }
@@ -469,7 +486,7 @@ entry = "main.lua"
             resolution
                 .rejections
                 .iter()
-                .any(|r| r.reason.contains("duplicate mod id"))
+                .any(|r| r.reason.contains("both declare this mod id"))
         );
         assert_eq!(resolution.order.len(), 1);
     }
@@ -559,7 +576,7 @@ entry = "main.lua"
             resolution
                 .rejections
                 .iter()
-                .any(|r| r.reason.contains("conflicts with"))
+                .any(|r| r.reason.contains("declares a conflict with"))
         );
     }
 

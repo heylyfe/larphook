@@ -4,6 +4,28 @@
 
 ### Added
 
+- `larphook-cli doctor --root <Larp>` now prints one read-only report: the game
+  folder, the executable, its hash against the pinned value, the loader build,
+  `compatibility.toml` and what it sets, every package with its version,
+  signature, trust state and permissions, the trust store, and the last five
+  log lines. Every line says `OK`, `WARN` or `FAIL`; a warning or failure ends
+  with `To fix: ...`. It never writes a file and never starts the game. A
+  permission a package asks for but `compatibility.toml` does not allow is a
+  `FAIL` that names both files.
+- Readable load refusals: each one is one sentence with the mod name, the file,
+  the reason and `To fix: ...`, followed by the error code in the log. Covers a
+  broken `mod.toml`, signatures under `require`, native and network
+  permissions, missing and conflicting dependencies, cycles, missing entries
+  and native load or init failures. TOML errors are flattened to one line, and
+  no refusal contains Rust debug output.
+- `samples/`: three small mods. `settings-menu` uses `Larp.Config` defaults and
+  `Larp.Storage`; `event-loop` uses one event and one timer with a clean
+  `Larp.OnUnload`; `asset-permission` declares `assets = true` and reads a
+  shipped file. Each is loaded, reloaded and unloaded by
+  `crates/larphook-runtime/tests/samples.rs`.
+- `docs/MOD_AUTHORS.md`: a short guide to the folder layout, `mod.toml`,
+  permissions, the Lua API, testing with the recording backends, packing and
+  signing, and what the game still does not allow.
 - Package signing: an ed25519 `signature.toml` inside a `.larpmod` archive or a
   package folder covers the path and SHA-256 of every shipped file, so a
   changed, added or missing file breaks it. New commands

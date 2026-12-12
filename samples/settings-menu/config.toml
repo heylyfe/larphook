@@ -1,0 +1,4 @@
+# This file arrives in Lua as Larp.Config. It is read once at load.
+[menu]
+theme = "default"
+show_hints = true

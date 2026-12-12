@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use larphook_core::buildinfo::SignaturePolicy;
 use larphook_core::config::Config;
-use larphook_core::error::{ErrorCode, LarpResult};
+use larphook_core::error::{ErrorCode, LarpError, LarpResult};
 use larphook_core::logging::{LogLevel, Logger};
 use larphook_core::paths::{Layout, safe_join};
 use larphook_diagnostics::SessionTracker;
@@ -55,11 +55,16 @@ pub(crate) fn check_signature(
     let state = verify_folder(root, trust);
     match apply_policy(policy, id, &state) {
         SignatureDecision::Allow => Ok(()),
-        SignatureDecision::Warn(message) => {
+        SignatureDecision::Warn(_) => {
+            let message = signature_message("warn", id, &state);
             logger.log(LogLevel::Warn, "packages", Some(id), None, &message);
             Ok(())
         }
-        SignatureDecision::Refuse(error) => {
+        SignatureDecision::Refuse(_) => {
+            let error = LarpError::new(
+                ErrorCode::PermissionDenied,
+                signature_message("require", id, &state),
+            );
             logger.log(
                 LogLevel::Error,
                 "packages",
@@ -69,6 +74,34 @@ pub(crate) fn check_signature(
             );
             Err(error)
         }
+    }
+}
+
+/// One sentence for the log: the mod, the reason, the policy and the fix.
+fn signature_message(policy: &str, id: &str, state: &larphook_packages::SignatureState) -> String {
+    use larphook_packages::SignatureState;
+    let fix = match state {
+        SignatureState::Missing => {
+            "ask the author to sign the package, or set signature = \"warn\" in compatibility.toml"
+        }
+        SignatureState::Untrusted { .. } => {
+            "add the author's public key with `larphook-cli mods trust <public-key-file>`, then restart LarpCity"
+        }
+        SignatureState::Invalid { .. } => {
+            "download the package again, because its files no longer match its signature"
+        }
+        SignatureState::Trusted { .. } => "nothing: the package is trusted",
+    };
+    if policy == "require" {
+        format!(
+            "{id}: {}. compatibility.toml sets signature = \"require\", so the package is not loaded. To fix: {fix}.",
+            state.describe()
+        )
+    } else {
+        format!(
+            "{id}: {}. compatibility.toml sets signature = \"warn\", so the package loads anyway. To fix: {fix}.",
+            state.describe()
+        )
     }
 }
 
@@ -97,8 +130,9 @@ pub(crate) fn load_packages(
                 None,
                 Some(ErrorCode::Io),
                 &format!(
-                    "could not read {}: {error}",
-                    layout.packages_dir().display()
+                    "the packages folder {} cannot be read ({}). To fix: check that the folder exists and that LarpCity can read it.",
+                    layout.packages_dir().display(),
+                    error
                 ),
             );
             return;
@@ -137,26 +171,36 @@ pub(crate) fn load_packages(
                     config.security.allow_network_access,
                 ) {
                     Ok(()) => candidates.push(Candidate::new(manifest, manifest_path)),
-                    Err(error) => report.rejected.push(Rejection {
-                        id: manifest.id().to_owned(),
-                        code: error.code,
-                        reason: error.message,
-                    }),
+                    Err(error) => {
+                        logger.log(
+                            LogLevel::Error,
+                            "packages",
+                            Some(manifest.id()),
+                            Some(error.code),
+                            &error.message,
+                        );
+                        report.rejected.push(Rejection {
+                            id: manifest.id().to_owned(),
+                            code: error.code,
+                            reason: error.message,
+                        });
+                    }
                 }
             }
             Err(error) => {
                 let id = name.to_owned();
+                let message = format!("{id}: {}", error.message);
                 logger.log(
                     LogLevel::Error,
                     "packages",
-                    None,
+                    Some(&id),
                     Some(error.code),
-                    &format!("{id}: {}", error.message),
+                    &message,
                 );
                 report.rejected.push(Rejection {
                     id,
                     code: error.code,
-                    reason: error.message,
+                    reason: message,
                 });
             }
         }
@@ -166,9 +210,14 @@ pub(crate) fn load_packages(
         &candidates,
         &Version::parse(VERSION).unwrap_or(Version::new(0, 0, 0)),
     );
+    // The log line already carries the mod id in brackets. The report is read
+    // on its own, so its reason starts with the mod name.
     report
         .rejected
-        .extend(resolution.rejections.iter().cloned());
+        .extend(resolution.rejections.iter().cloned().map(|mut rejection| {
+            rejection.reason = format!("{}: {}", rejection.id, rejection.reason);
+            rejection
+        }));
     for rejection in &resolution.rejections {
         logger.log(
             LogLevel::Warn,
@@ -194,33 +243,54 @@ pub(crate) fn load_packages(
             let entry = match safe_join(&root, &candidate.manifest.r#mod.entry) {
                 Ok(entry) => entry,
                 Err(error) => {
+                    let message = format!(
+                        "{id}: the entry \"{}\" leaves the package folder ({}). To fix: use a relative path such as {id}.dll.",
+                        candidate.manifest.r#mod.entry, error.message
+                    );
+                    logger.log(
+                        LogLevel::Error,
+                        "packages",
+                        Some(id),
+                        Some(error.code),
+                        &message,
+                    );
                     report.rejected.push(Rejection {
                         id: id.clone(),
                         code: error.code,
-                        reason: error.message,
+                        reason: message,
                     });
                     continue;
                 }
             };
             match loader.open(&entry) {
                 Err(reason) => {
+                    let message = format!(
+                        "{id}: {} cannot be loaded as a native plugin ({}). To fix: rebuild it for this build and put every DLL it needs beside it.",
+                        entry.display(),
+                        reason
+                    );
                     logger.log(
                         LogLevel::Error,
                         "packages",
                         Some(id),
                         Some(ErrorCode::Unsupported),
-                        &reason,
+                        &message,
                     );
                     report.rejected.push(Rejection {
                         id: id.clone(),
                         code: ErrorCode::Unsupported,
-                        reason,
+                        reason: message,
                     });
                 }
                 Ok(plugin) => {
                     let mut plugin = GuardedPlugin::new(id.clone(), plugin, Arc::clone(logger));
                     match plugin.init(api()) {
                         Err(reason) => {
+                            let message = format!(
+                                "{id}: the native file {} was loaded but LarpHook_PluginInit failed ({}). To fix: check the return value in LarpHook_PluginInit and rebuild the DLL for this build.",
+                                entry.display(),
+                                reason
+                            );
                             // A panic is already logged once by the guard, with
                             // the plugin id. Do not write a second line.
                             if !plugin.is_failed() {
@@ -229,13 +299,13 @@ pub(crate) fn load_packages(
                                     "packages",
                                     Some(id),
                                     Some(ErrorCode::InternalError),
-                                    &format!("native init failed: {reason}"),
+                                    &message,
                                 );
                             }
                             report.rejected.push(Rejection {
                                 id: id.clone(),
                                 code: ErrorCode::InternalError,
-                                reason: format!("native init failed: {reason}"),
+                                reason: message,
                             });
                         }
                         Ok(()) => {
@@ -272,18 +342,22 @@ pub(crate) fn load_packages(
                 logger.log(LogLevel::Info, "packages", Some(id), None, "loaded");
             }
             Err(error) => {
-                let _ = session.startup_error(&format!("{id}: {error}"));
+                let message = format!(
+                    "{id}: the script {entry} stopped at load: {}. To fix: correct the line the message names, then restart LarpCity or reload the mod.",
+                    error.message
+                );
+                let _ = session.startup_error(&message);
                 logger.log(
                     LogLevel::Error,
                     "packages",
                     Some(id),
                     Some(error.code),
-                    &error.message,
+                    &message,
                 );
                 report.rejected.push(Rejection {
                     id: id.clone(),
                     code: error.code,
-                    reason: error.message,
+                    reason: message,
                 });
             }
         }

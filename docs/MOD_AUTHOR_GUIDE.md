@@ -1,5 +1,8 @@
 # Mod author guide
 
+New to LarpHook? Read the shorter [MOD_AUTHORS.md](MOD_AUTHORS.md) first, then
+come back here for the full package rules. `samples/` has three working mods.
+
 ## Package layout
 
 ```text
