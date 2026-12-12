@@ -76,9 +76,15 @@ enum Command {
     Mock {
         /// The mod folder, which holds `mod.toml`.
         folder: PathBuf,
-        /// Seconds of fake mod time to run. One jump: a due timer fires once.
-        #[arg(long, default_value_t = 10)]
-        seconds: u64,
+        /// How many frames to run. Overrides `--seconds`.
+        #[arg(long)]
+        frames: Option<u64>,
+        /// Seconds of fake mod time to run. Default 3.
+        #[arg(long)]
+        seconds: Option<u64>,
+        /// Fake time one frame adds, in milliseconds. Default 16.
+        #[arg(long, default_value_t = crate::mock::DEFAULT_STEP_MS)]
+        step_ms: u64,
         /// Where storage and config live. Defaults to `<folder>/.larphook-mock`,
         /// so a second run sees what the first wrote.
         #[arg(long)]
@@ -89,9 +95,15 @@ enum Command {
         /// World values: `weather = "rain"` and a `[player]` table.
         #[arg(long)]
         values: Option<PathBuf>,
-        /// Also write the log to this file.
+        /// Input script: one `<frame> <event> ...` line per key or mouse event.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Also write the printed log to this file.
         #[arg(long)]
         log: Option<PathBuf>,
+        /// Write every recorded call to this file, not only the first frames.
+        #[arg(long)]
+        frames_log: Option<PathBuf>,
         /// Fire this framework event after the mod loads.
         #[arg(long)]
         event: Option<String>,
@@ -215,20 +227,28 @@ fn main() -> ExitCode {
         }
         Command::Mock {
             folder,
+            frames,
             seconds,
+            step_ms,
             state,
             answers,
             values,
+            input,
             log,
+            frames_log,
             event,
         } => {
             return mock::run(mock::MockOptions {
                 folder,
+                frames,
                 seconds,
+                step_ms,
                 state,
                 answers,
                 values,
+                input,
                 log,
+                frames_log,
                 event,
             });
         }

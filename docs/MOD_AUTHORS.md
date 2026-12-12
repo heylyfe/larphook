@@ -108,6 +108,11 @@ All calls are on the script thread and none blocks the game.
 | `Larp.Assets` | `read(name)` returns bytes or `nil, "CODE: reason"`; `size(name)` |
 | `Larp.Audio` | `play(name, opts)`, `stop(handle)`, `setMasterVolume(v)`, `masterVolume()` |
 | `Larp.UI` | `prompt{label, distance, on_activate}`, `removePrompt(id)`, `prompts()` |
+| `Larp.Draw` | `text(text, x, y, size)`, `rect(x, y, w, h)`, `clear()`; inside a frame only |
+| `Larp.World` | `player()` gives x, y, z and heading; `get(name)` |
+| `Larp.Time` | `now()` gives milliseconds since the host started |
+| `Larp.Input` | `isDown(key)`, `mouse()` gives x and y |
+| `Larp.OnFrame` | `Larp.OnFrame(function() ... end)`; one callback, once per host frame |
 | `Larp.Config` | The package's `config.toml`, read once at load |
 | `Larp.Diagnostics` | `info()` returns module id, counts of errors, timers, subscriptions, sounds, prompts |
 | `Larp.OnUnload` | `Larp.OnUnload(function() ... end)`; one callback, runs at reload and exit |
@@ -124,10 +129,12 @@ the new version starts on a reload.
 ## Test a mod
 
 The fastest way to see a mod run is `larphook-cli mock path/to/my-mod`. It runs
-the mod against a stand-in game, records every draw, sound, prompt, world read
-and storage write in order, answers prompts from a file of answers and moves a
-fake clock forward, so a timer due in ten seconds fires at once. It needs no
-game and no game data. See [MOCK.md](MOCK.md).
+the mod against a stand-in game on a fake clock: one frame every 16 ms, your
+`Larp.OnFrame` callback once per frame, due timers first. It records every
+draw, sound, prompt, input read, world read and storage write in order, answers
+prompts from a file of answers or from an input script (`2 key.down w`, then
+`4 key.up w`), and keeps the first frames on the screen while `--frames-log`
+writes every line. It needs no game and no game data. See [MOCK.md](MOCK.md).
 
 1. Start with a sample. `samples/settings-menu`, `samples/event-loop` and
    `samples/asset-permission` each show one thing and unload cleanly. To make

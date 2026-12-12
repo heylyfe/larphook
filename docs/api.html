@@ -61,6 +61,7 @@ footer { padding: 16px 24px 32px; color: var(--muted); font-size: 12px; border-t
 <a href="#Larp.VERSION" data-nav="larp.version the loader version that runs this script. string for example 0.5.0">VERSION</a>
 <a href="#Larp.MOD_ID" data-nav="larp.mod_id the mod id from mod.toml. string">MOD_ID</a>
 <a href="#Larp.OnUnload" data-nav="larp.onunload set one function to run when the mod unloads or reloads. nil callback function">OnUnload</a>
+<a href="#Larp.OnFrame" data-nav="larp.onframe set one function to run once per host frame. no game frame loop is verified yet so the loader never calls it the mock calls it once per fake frame. nil callback function">OnFrame</a>
 </div>
 <div class="navgroup">
 <a href="#Larp.System" data-nav="larp.system facts about this build and the lifecycle. nothing here changes the game. table">Larp.System</a>
@@ -124,6 +125,15 @@ footer { padding: 16px 24px 32px; color: var(--muted); font-size: 12px; border-t
 <a href="#Larp.World.get" data-nav="larp.world.get read one named world value that the host provides. string or nil and a reason string name string invalid_argument the name is empty or holds another character unsupported this build has no game read hook or the host has no such value">get</a>
 </div>
 <div class="navgroup">
+<a href="#Larp.Time" data-nav="larp.time read the host clock. it needs no game the loader reports elapsed time and the mock reports the fake clock its frames move. table">Larp.Time</a>
+<a href="#Larp.Time.now" data-nav="larp.time.now milliseconds since the host started. it never goes backwards and under the mock it moves once per frame. integer">now</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.Input" data-nav="larp.input read a held key or the mouse. no input hook exists yet so the loader refuses every read with unsupported the mock answers from its input script. table">Larp.Input</a>
+<a href="#Larp.Input.isDown" data-nav="larp.input.isdown tell whether one key is held down now. boolean or nil and a reason string key string invalid_argument the name is empty or holds a character other than a letter digit dot dash or underscore unsupported this build has no input hook">isDown</a>
+<a href="#Larp.Input.mouse" data-nav="larp.input.mouse read the mouse position in screen points. table with x and y or nil and a reason string unsupported this build has no input hook">mouse</a>
+</div>
+<div class="navgroup">
 <a href="#Larp.Config" data-nav="larp.config read-only copy of the mod s own config.toml taken at load. it has no functions. table empty when the mod has no config.toml">Larp.Config</a>
 </div>
 <div class="navgroup">
@@ -177,6 +187,18 @@ end</code></pre></div>
 <p class="errors-none">Raises no error of its own.</p>
 <div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.OnUnload(function()
     Larp.Storage.set(&quot;closed&quot;, &quot;yes&quot;)
+end)</code></pre></div>
+</article>
+<article class="entry" id="Larp.OnFrame" data-text="larp.onframe set one function to run once per host frame. no game frame loop is verified yet so the loader never calls it the mock calls it once per fake frame. nil callback function">
+<h3><code class="sig">Larp.OnFrame</code><span class="kind">function</span></h3>
+<p class="summary">Set one function to run once per host frame. No game frame loop is verified yet, so the loader never calls it; the mock calls it once per fake frame.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>callback</code></td><td>function</td><td>yes</td><td>The function to run each frame. nil clears it.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> nil</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.OnFrame(function()
+    Larp.Draw.text(&quot;frame &quot; .. Larp.Time.now(), 10, 10, 14)
 end)</code></pre></div>
 </article>
 </section>
@@ -720,6 +742,70 @@ end</code></pre></div>
 <div class="example"><button class="copy" type="button">Copy</button><pre><code>local player = Larp.World.player()
 if player then
     Larp.Log.info(&quot;x &quot; .. player.x)
+end</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Time">
+<h2>Larp.Time</h2>
+<p class="lead">Read the host clock. It needs no game: the loader reports elapsed time, and the mock reports the fake clock its frames move.</p>
+<article class="entry" id="Larp.Time.now" data-text="larp.time.now milliseconds since the host started. it never goes backwards and under the mock it moves once per frame. integer">
+<h3><code class="sig">Larp.Time.now</code><span class="kind">function</span></h3>
+<p class="summary">Milliseconds since the host started. It never goes backwards, and under the mock it moves once per frame.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> integer</p>
+<p class="errors-none">Raises no error of its own.</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local start = Larp.Time.now()
+Larp.Timer.after(500, function()
+    Larp.Log.info(&quot;after &quot; .. (Larp.Time.now() - start) .. &quot; ms&quot;)
+end)</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Time" data-text="larp.time read the host clock. it needs no game the loader reports elapsed time and the mock reports the fake clock its frames move. table">
+<h3>Larp.Time</h3>
+<p class="summary">Read the host clock. It needs no game: the loader reports elapsed time, and the mock reports the fake clock its frames move.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(&quot;now &quot; .. Larp.Time.now() .. &quot; ms&quot;)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Input">
+<h2>Larp.Input</h2>
+<p class="lead">Read a held key or the mouse. No input hook exists yet, so the loader refuses every read with UNSUPPORTED; the mock answers from its input script.</p>
+<article class="entry" id="Larp.Input.isDown" data-text="larp.input.isdown tell whether one key is held down now. boolean or nil and a reason string key string invalid_argument the name is empty or holds a character other than a letter digit dot dash or underscore unsupported this build has no input hook">
+<h3><code class="sig">Larp.Input.isDown</code><span class="kind">function</span></h3>
+<p class="summary">Tell whether one key is held down now.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>key</code></td><td>string</td><td>no</td><td>Lowercase name, for example &quot;w&quot;, &quot;space&quot; or &quot;mouse.left&quot;.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> boolean, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> the name is empty or holds a character other than a letter, digit, dot, dash or underscore</li>
+<li><code>UNSUPPORTED</code> this build has no input hook</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local down, why = Larp.Input.isDown(&quot;w&quot;)
+if down == nil then
+    Larp.Log.info(why)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.Input.mouse" data-text="larp.input.mouse read the mouse position in screen points. table with x and y or nil and a reason string unsupported this build has no input hook">
+<h3><code class="sig">Larp.Input.mouse</code><span class="kind">function</span></h3>
+<p class="summary">Read the mouse position in screen points.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> table with x and y, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>UNSUPPORTED</code> this build has no input hook</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local mouse, why = Larp.Input.mouse()
+if mouse then
+    Larp.Log.info(mouse.x .. &quot;, &quot; .. mouse.y)
+end</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Input" data-text="larp.input read a held key or the mouse. no input hook exists yet so the loader refuses every read with unsupported the mock answers from its input script. table">
+<h3>Larp.Input</h3>
+<p class="summary">Read a held key or the mouse. No input hook exists yet, so the loader refuses every read with UNSUPPORTED; the mock answers from its input script.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>if Larp.Input.isDown(&quot;w&quot;) then
+    Larp.Log.info(&quot;walking&quot;)
 end</code></pre></div>
 </article>
 </section>

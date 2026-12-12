@@ -151,6 +151,23 @@ const CORE: &[Entry] = &[
         capability: None,
         example: "Larp.OnUnload(function()\n    Larp.Storage.set(\"closed\", \"yes\")\nend)",
     },
+    Entry {
+        table: "Larp",
+        name: "OnFrame",
+        kind: Kind::Function,
+        summary: "Set one function to run once per host frame. No game frame loop is verified yet, so the loader never calls it; the mock calls it once per fake frame.",
+        params: &[Param {
+            name: "callback",
+            ty: "function",
+            optional: true,
+            description: "The function to run each frame. nil clears it.",
+        }],
+        returns: "nil",
+        errors: &[],
+        permission: None,
+        capability: None,
+        example: "Larp.OnFrame(function()\n    Larp.Draw.text(\"frame \" .. Larp.Time.now(), 10, 10, 14)\nend)",
+    },
 ];
 
 // ---- Larp.System ------------------------------------------------------------
@@ -953,6 +970,84 @@ const WORLD: &[Entry] = &[
     },
 ];
 
+// ---- Larp.Time --------------------------------------------------------------
+
+const TIME: &[Entry] = &[
+    Entry {
+        table: "Larp.Time",
+        name: "",
+        kind: Kind::Data,
+        summary: "Read the host clock. It needs no game: the loader reports elapsed time, and the mock reports the fake clock its frames move.",
+        params: &[],
+        returns: "table",
+        errors: &[],
+        permission: None,
+        capability: None,
+        example: "Larp.Log.info(\"now \" .. Larp.Time.now() .. \" ms\")",
+    },
+    Entry {
+        table: "Larp.Time",
+        name: "now",
+        kind: Kind::Function,
+        summary: "Milliseconds since the host started. It never goes backwards, and under the mock it moves once per frame.",
+        params: &[],
+        returns: "integer",
+        errors: &[],
+        permission: None,
+        capability: None,
+        example: "local start = Larp.Time.now()\nLarp.Timer.after(500, function()\n    Larp.Log.info(\"after \" .. (Larp.Time.now() - start) .. \" ms\")\nend)",
+    },
+];
+
+// ---- Larp.Input -------------------------------------------------------------
+
+const INPUT: &[Entry] = &[
+    Entry {
+        table: "Larp.Input",
+        name: "",
+        kind: Kind::Data,
+        summary: "Read a held key or the mouse. No input hook exists yet, so the loader refuses every read with UNSUPPORTED; the mock answers from its input script.",
+        params: &[],
+        returns: "table",
+        errors: &[],
+        permission: None,
+        capability: None,
+        example: "if Larp.Input.isDown(\"w\") then\n    Larp.Log.info(\"walking\")\nend",
+    },
+    Entry {
+        table: "Larp.Input",
+        name: "isDown",
+        kind: Kind::Function,
+        summary: "Tell whether one key is held down now.",
+        params: &[Param {
+            name: "key",
+            ty: "string",
+            optional: false,
+            description: "Lowercase name, for example \"w\", \"space\" or \"mouse.left\".",
+        }],
+        returns: "boolean, or nil and a reason string",
+        errors: &[
+            "INVALID_ARGUMENT: the name is empty or holds a character other than a letter, digit, dot, dash or underscore",
+            "UNSUPPORTED: this build has no input hook",
+        ],
+        permission: None,
+        capability: None,
+        example: "local down, why = Larp.Input.isDown(\"w\")\nif down == nil then\n    Larp.Log.info(why)\nend",
+    },
+    Entry {
+        table: "Larp.Input",
+        name: "mouse",
+        kind: Kind::Function,
+        summary: "Read the mouse position in screen points.",
+        params: &[],
+        returns: "table with x and y, or nil and a reason string",
+        errors: &["UNSUPPORTED: this build has no input hook"],
+        permission: None,
+        capability: None,
+        example: "local mouse, why = Larp.Input.mouse()\nif mouse then\n    Larp.Log.info(mouse.x .. \", \" .. mouse.y)\nend",
+    },
+];
+
 // ---- Larp.Config and Larp.Diagnostics --------------------------------------
 
 const CONFIG: &[Entry] = &[Entry {
@@ -1021,6 +1116,7 @@ pub const ENTRIES: &[Entry] = &[
     CORE[1],
     CORE[2],
     CORE[3],
+    CORE[4],
     SYSTEM[0],
     SYSTEM[1],
     SYSTEM[2],
@@ -1062,6 +1158,11 @@ pub const ENTRIES: &[Entry] = &[
     WORLD[0],
     WORLD[1],
     WORLD[2],
+    TIME[0],
+    TIME[1],
+    INPUT[0],
+    INPUT[1],
+    INPUT[2],
     CONFIG[0],
     DIAGNOSTICS[0],
     DIAGNOSTICS[1],

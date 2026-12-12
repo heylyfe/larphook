@@ -1,0 +1,10 @@
+# Input script for `larphook-cli mock --input input.txt`.
+#
+# One line per event: the frame it happens on, the event, then its arguments.
+# A key stays down until its `key.up` line. A `mouse.click` line presses the
+# button for that frame only. `prompt.choose` answers the oldest waiting prompt.
+
+2 key.down p
+3 key.up p
+4 prompt.choose open
+5 mouse.click left 640 360

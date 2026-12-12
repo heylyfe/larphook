@@ -57,4 +57,4 @@ detail = "The guides and the API page are generated from the code. A test fails 
 
 [[missing]]
 name = "Anything inside the game"
-detail = "No verified game hook exists yet. Drawing, sound, prompts and player or world reads reach a stand-in at most, never the game, so a mod cannot see or change anything inside LarpCity."
+detail = "No verified game hook exists yet. Drawing, sound, prompts, input, the frame loop and player or world reads reach a stand-in at most, never the game, so a mod cannot see or change anything inside LarpCity."

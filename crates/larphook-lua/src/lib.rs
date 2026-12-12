@@ -22,7 +22,9 @@ use larphook_core::logging::{LogLevel, Logger};
 use larphook_core::paths::{safe_join, validate_mod_id};
 use larphook_events::{EventBus, SubscriptionHandle};
 use larphook_host::audio::{AudioHandle, AudioHost, AudioRequest};
+use larphook_host::clock::ClockHost;
 use larphook_host::draw::DrawHost;
+use larphook_host::input::InputHost;
 use larphook_host::ui::{PromptHandle, PromptSpec, UiHost};
 use larphook_host::world::{WorldHost, check_value_name};
 use larphook_scheduler::{Scheduler, TimerHandle};
@@ -250,6 +252,7 @@ pub struct ModScript {
     fuel: Rc<Cell<u64>>,
     subscriptions: Rc<RefCell<Subscriptions>>,
     on_unload: Rc<RefCell<Option<RegistryKey>>>,
+    on_frame: Rc<RefCell<Option<RegistryKey>>>,
     events: Receiver<InboundEvent>,
     data_dir: PathBuf,
     package_root: PathBuf,
@@ -258,6 +261,8 @@ pub struct ModScript {
     ui: Arc<dyn UiHost>,
     draw: Arc<dyn DrawHost>,
     world: Arc<dyn WorldHost>,
+    clock: Arc<dyn ClockHost>,
+    input: Arc<dyn InputHost>,
     audio_handles: Rc<RefCell<BTreeMap<u64, AudioHandle>>>,
     prompts: Rc<RefCell<BTreeMap<u64, PromptEntry>>>,
 }
@@ -287,6 +292,8 @@ impl ModScript {
         ui: Arc<dyn UiHost>,
         draw: Arc<dyn DrawHost>,
         world: Arc<dyn WorldHost>,
+        clock: Arc<dyn ClockHost>,
+        input: Arc<dyn InputHost>,
         config: serde_json::Value,
     ) -> LarpResult<Self> {
         validate_mod_id(id)?;
@@ -318,6 +325,7 @@ impl ModScript {
         let counters = Rc::new(RefCell::new(Counters::default()));
         let subscriptions = Rc::new(RefCell::new(Subscriptions::new()));
         let on_unload = Rc::new(RefCell::new(None));
+        let on_frame = Rc::new(RefCell::new(None));
         let (tx, rx) = sync_channel::<InboundEvent>(EVENT_QUEUE_CAPACITY);
 
         let script = Self {
@@ -333,6 +341,7 @@ impl ModScript {
             fuel,
             subscriptions,
             on_unload,
+            on_frame,
             events: rx,
             data_dir,
             package_root,
@@ -341,6 +350,8 @@ impl ModScript {
             ui,
             draw,
             world,
+            clock,
+            input,
             audio_handles: Rc::new(RefCell::new(BTreeMap::new())),
             prompts: Rc::new(RefCell::new(BTreeMap::new())),
         };
@@ -994,6 +1005,63 @@ impl ModScript {
         }
         root.set("World", world).map_err(internal)?;
 
+        // ---- Larp.Time (the host clock; the mock moves it per frame)
+        let time = lua.create_table().map_err(internal)?;
+        {
+            let clock = Arc::clone(&self.clock);
+            time.set(
+                "now",
+                lua.create_function(move |_, ()| {
+                    Ok(i64::try_from(clock.now_ms()).unwrap_or(i64::MAX))
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        }
+        root.set("Time", time).map_err(internal)?;
+
+        // ---- Larp.Input (host-backed; the null backend refuses with UNSUPPORTED)
+        let input = lua.create_table().map_err(internal)?;
+        {
+            let backend = Arc::clone(&self.input);
+            input
+                .set(
+                    "isDown",
+                    lua.create_function(move |lua, name: String| {
+                        if let Err(error) = larphook_host::input::check_key(&name) {
+                            return Err(raise(lua, error));
+                        }
+                        match backend.is_down(&name) {
+                            Ok(down) => Ok(single_value(Value::Boolean(down))),
+                            Err(error) => {
+                                refused(lua, format!("{}: {}", error.code, error.message))
+                            }
+                        }
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let backend = Arc::clone(&self.input);
+            input
+                .set(
+                    "mouse",
+                    lua.create_function(move |lua, ()| match backend.mouse() {
+                        Ok((x, y)) => {
+                            let table = lua.create_table()?;
+                            table.set("x", x)?;
+                            table.set("y", y)?;
+                            Ok(single_value(Value::Table(table)))
+                        }
+                        Err(error) => refused(lua, format!("{}: {}", error.code, error.message)),
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        root.set("Input", input).map_err(internal)?;
+
         // ---- Larp.Config (read-only snapshot)
         let config_table = json_to_lua(lua, &config).map_err(internal)?;
         root.set("Config", config_table).map_err(internal)?;
@@ -1033,6 +1101,26 @@ impl ModScript {
                 .map_err(internal)?;
         }
         root.set("Diagnostics", diagnostics).map_err(internal)?;
+
+        // ---- Larp.OnFrame
+        // One callback, run once per host frame. Without a game the loader has
+        // no frame loop, so it never runs there; the mock drives it.
+        let slot = Rc::clone(&self.on_frame);
+        root.set(
+            "OnFrame",
+            lua.create_function(move |lua, function: Option<Function>| {
+                let mut slot = slot.borrow_mut();
+                if let Some(previous) = slot.take() {
+                    let _ = lua.remove_registry_value(previous);
+                }
+                if let Some(function) = function {
+                    *slot = Some(lua.create_registry_value(function)?);
+                }
+                Ok(())
+            })
+            .map_err(internal)?,
+        )
+        .map_err(internal)?;
 
         // ---- Larp.OnUnload
         // One callback, run when the script is unloaded or replaced by a reload.
@@ -1110,6 +1198,25 @@ impl ModScript {
         self.reset_fuel();
         let result = self.lua.load(&source).set_name(name).exec();
         result.map_err(|error| self.record_error(&error))
+    }
+
+    /// Run the `Larp.OnFrame` callback once, if the mod set one. Returns true
+    /// when a callback ran. A failing callback is logged and does not stop the
+    /// frame.
+    pub fn pump_frame(&mut self) -> bool {
+        let callback = {
+            let slot = self.on_frame.borrow();
+            slot.as_ref()
+                .and_then(|key| self.lua.registry_value::<Function>(key).ok())
+        };
+        let Some(callback) = callback else {
+            return false;
+        };
+        self.reset_fuel();
+        if let Err(error) = callback.call::<()>(()) {
+            self.record_error(&error);
+        }
+        true
     }
 
     /// Run callbacks for prompts the host reports as activated. Returns the
@@ -1242,6 +1349,9 @@ impl ModScript {
     /// stop the rest of the unload.
     pub fn unload(&mut self, bus: &EventBus) {
         self.run_unload_callback();
+        if let Some(key) = self.on_frame.borrow_mut().take() {
+            let _ = self.lua.remove_registry_value(key);
+        }
         self.flush_timers();
         self.timers.borrow_mut().pending.clear();
         let handles: Vec<TimerHandle> = self
@@ -1543,8 +1653,12 @@ pub struct ScriptHost {
     ui: Arc<dyn UiHost>,
     draw: Arc<dyn DrawHost>,
     world: Arc<dyn WorldHost>,
+    clock: Arc<dyn ClockHost>,
+    input: Arc<dyn InputHost>,
     /// Timer callbacks that have run, over every script.
     fired: u64,
+    /// Frames run, over every script, since the host started.
+    frames: u64,
     scripts: Vec<ModScript>,
 }
 
@@ -1567,7 +1681,10 @@ impl ScriptHost {
             ui: Arc::new(larphook_host::ui::NullUi::new()),
             draw: Arc::new(larphook_host::draw::NullDraw::new()),
             world: Arc::new(larphook_host::world::NullWorld::new()),
+            clock: Arc::new(larphook_host::clock::SystemClock::new()),
+            input: Arc::new(larphook_host::input::NullInput::new()),
             fired: 0,
+            frames: 0,
             scripts: Vec::new(),
         }
     }
@@ -1596,6 +1713,20 @@ impl ScriptHost {
     /// no game read hook exists.
     pub fn with_world(mut self, world: Arc<dyn WorldHost>) -> Self {
         self.world = world;
+        self
+    }
+
+    /// Replace the clock. The default is elapsed system time; the mock moves a
+    /// fake clock one frame at a time.
+    pub fn with_clock(mut self, clock: Arc<dyn ClockHost>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Replace the input backend. The default refuses every read, because no
+    /// input hook exists.
+    pub fn with_input(mut self, input: Arc<dyn InputHost>) -> Self {
+        self.input = input;
         self
     }
 
@@ -1661,6 +1792,8 @@ impl ScriptHost {
             Arc::clone(&self.ui),
             Arc::clone(&self.draw),
             Arc::clone(&self.world),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.input),
             config,
         )?;
         let entry_path = safe_join(package_root, entry)?;
@@ -1717,6 +1850,13 @@ impl ScriptHost {
         }
         let report = self.scheduler.borrow_mut().tick(now_ms, budget);
         self.fired += report.ran as u64;
+        // Due timers run first, then the frame hook, then timers the frame set.
+        for script in &mut self.scripts {
+            script.flush_timers();
+            if script.pump_frame() {
+                self.frames += 1;
+            }
+        }
         for script in &mut self.scripts {
             script.flush_timers();
         }
@@ -1730,6 +1870,11 @@ impl ScriptHost {
     /// started. The command-line mock puts this number in its summary.
     pub fn fired_timers(&self) -> u64 {
         self.fired
+    }
+
+    /// Frame hooks that have run, over every script, since the host started.
+    pub fn frames(&self) -> u64 {
+        self.frames
     }
 }
 
