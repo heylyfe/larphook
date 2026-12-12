@@ -16,7 +16,7 @@ Target: LarpCity `v1.3.1-amd-rc.4`, commit
 | Package manifests and resolver | Implemented and automatically tested | Unit tests |
 | `.larpmod` install, backup, rollback | Implemented and automatically tested | Unit tests |
 | Lua sandbox and limits | Implemented and automatically tested | Unit tests |
-| Hot reload | Implemented and automatically tested | Unit tests |
+| Hot reload | Implemented and automatically tested | File watcher with a 150 ms debounce; marker polling is the fallback |
 | C ABI v1 | Implemented and automatically tested | Rust layout test + C static asserts |
 | CLI | Implemented; smoke tested | Manual smoke run |
 | Native lifecycle (`LarpHook_PluginInit` / `Shutdown`) | Implemented; loader tested on Windows, in-game load not tested | Linux mock-loader tests; Windows x64 test loaded the example DLL, called init and shutdown. In-game load not completed. Test steps: [Windows native package checklist](TEST_REPORT.md#windows-native-package-checklist) |
@@ -27,7 +27,8 @@ Target: LarpCity `v1.3.1-amd-rc.4`, commit
 | Interaction prompts | Registry implemented and tested; nothing is drawn | No draw hook; `larphook_host::NullUi` records prompts |
 | Input hooks | Blocked by upstream | No input interface |
 | Network access | Not implemented | Refused by design |
-| File watcher | Not implemented | Marker-file reload instead |
+| File watcher | Implemented and automatically tested | `notify` watcher, 150 ms debounce, unload on delete; marker polling is the fallback |
+| Package signing and trust | Implemented and automatically tested | Ed25519 `signature.toml`, `trusted-keys.toml`, `off`/`warn`/`require` policy |
 
 ## Compatibility scenarios
 
@@ -52,6 +53,10 @@ hardware validation.
 mismatch logs `INCOMPATIBLE_BUILD`, keeps every game capability off and never
 reuses another build's assumptions. An executable hash can be added; when it is
 present it must match exactly.
+
+The same file sets the signature policy: `signature = "off" | "warn" |
+"require"`, default `warn`. `require` refuses an unsigned, unknown or changed
+package. The trusted public keys live in `trusted-keys.toml` beside it.
 
 ## Test environment
 
