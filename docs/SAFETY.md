@@ -1,0 +1,121 @@
+# Unsafe code audit
+
+All unsafe code in the workspace is listed here. The count is checked by
+`cargo test`: `crates/larphook-core/tests/safety.rs` counts the `unsafe` tokens
+in `crates/**/*.rs` and fails when the number is not the one on this page. A new
+block therefore cannot be added quietly: the author must add a line here that
+says what the block is for.
+
+## How the count works
+
+- Every `.rs` file under `crates/` is read.
+- A line whose first characters are `//` is a comment and does not count.
+- Every other line counts each whole-word `unsafe` token. That covers
+  `unsafe {}`, `unsafe fn`, `unsafe extern`, `#[unsafe(no_mangle)]` and
+  `unsafe impl`.
+- The lint name `unsafe_op_in_unsafe_fn` is not a token occurrence and is not
+  counted.
+
+Total unsafe occurrences: 56
+
+## Where they are
+
+### `crates/larphook-core/src/abi.rs` (11)
+
+| Line | Purpose |
+|---|---|
+| 26 | `log` field: the host callback takes a raw C string, so its type is unsafe. |
+| 28 | `has_capability` field: the callback takes a raw C string name. |
+| 31 | `version` field: the callback returns a raw pointer owned by the host. |
+| 36 | `log` parameter of the constructor, same unsafe signature. |
+| 37 | `has_capability` parameter, same unsafe signature. |
+| 38 | `version` parameter, same unsafe signature. |
+| 64 | Calls the host `log` pointer with a live `CString` and checks nothing after the call. |
+| 71 | Calls the host `has_capability` pointer with a live `CString`. |
+| 85 | Test-only host `log` function with a C signature. |
+| 89 | Test-only host `has_capability` function with a C signature. |
+| 93 | Test-only host `version` function that returns a static pointer. |
+
+### `crates/larphook-dll/src/lib.rs` (4)
+
+| Line | Purpose |
+|---|---|
+| 25 | `#[unsafe(no_mangle)]` keeps the exported `DllMain` name that Windows calls. |
+| 34 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
+| 53 | Calls `module_path_of` with the address of `DllMain` to find the DLL path. |
+| 63 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
+
+### `crates/larphook-host/src/native.rs` (6)
+
+These are test-only host callbacks with C signatures: `log_fn` (160),
+`capability` (161), `version` (164), and the second fixture's `log_fn2` (241),
+`capability2` (242), `version2` (245). Each one exists so a test can build a
+real `LarpHookApiV1` without a game.
+
+### `crates/larphook-runtime/src/lib.rs` (5)
+
+| Line | Purpose |
+|---|---|
+| 52 | Exported `api_log`: reads a raw C string from the host. |
+| 59 | `CStr::from_ptr` reads the host string up to its NUL byte. |
+| 74 | Exported `api_has_capability`: reads a raw C string from the host. |
+| 80 | `CStr::from_ptr` reads the capability name. |
+| 92 | Exported `api_version`: returns a pointer to a `'static` `CString`. |
+
+### `crates/larphook-runtime/src/tests.rs` (1)
+
+| Line | Purpose |
+|---|---|
+| 391 | Reads the static string that `api_version` returns, to prove its contents. |
+
+### `crates/larphook-runtime/tests/native.rs` (4)
+
+Test-only plugin callbacks: `log` (210), `CStr::from_ptr` inside it (215),
+`capability` (221) and `version` (225). They exist so the native loading path
+can be tested without a real mod DLL.
+
+### `crates/larphook-win/src/lib.rs` (25)
+
+| Line | Purpose |
+|---|---|
+| 17 | `unsafe extern "system"` block that imports the Win32 load functions. |
+| 26 | `InitFn`: plugin init takes a pointer to the API table. |
+| 27 | `ShutdownFn`: plugin shutdown function type. |
+| 41 | `unsafe impl Send for WinPlugin`: the handle is used from the loading thread only; the promise is written beside it. |
+| 50 | Calls a mod's init function through its function pointer. |
+| 61 | Calls a mod's shutdown function. |
+| 74 | `LoadLibraryW` loads the mod DLL. |
+| 77 | `GetLastError` reads the error after a failed load. |
+| 81 | `GetProcAddress` finds the init symbol. |
+| 82 | `GetProcAddress` finds the shutdown symbol. |
+| 88 | `transmute` turns the init symbol into `InitFn`. |
+| 90 | `transmute` turns the shutdown symbol into `ShutdownFn`. |
+| 99 | `disable_thread_library_calls`: its body calls Win32. |
+| 101 | `DisableThreadLibraryCalls(module)`. |
+| 108 | `module_path_of`: its body calls Win32. |
+| 113 | `GetModuleHandleExW` finds the module from an address. |
+| 116 | `module_file(module)` reads that module's path. |
+| 123 | `module_file`: its body calls Win32. |
+| 127 | `GetModuleFileNameW` writes the path into a stack buffer. |
+| 137 | Second `unsafe extern "system"` block for the version APIs. |
+| 163 | `GetFileVersionInfoSizeW` asks for the version block size. |
+| 169 | `GetFileVersionInfoW` fills the version block. |
+| 196 | Block that calls `VerQueryValueW` for the language and code page. |
+| 213 | `VerQueryValueW` reads one value from the block. |
+| 221 | `slice::from_raw_parts` reads the UTF-16 string that Win32 returned. |
+
+## What was removed
+
+Nothing. Every listed occurrence either crosses the Win32 or C ABI, calls a
+host or mod function pointer, or reads a raw pointer that Win32 owns. Removing
+one would mean changing the ABI or copying data differently, not deleting work.
+The audit found no block that was unnecessary or that could become safe.
+
+## Rules for a new block
+
+1. Prefer safe code. A new block needs a reason that this list can state in one
+   line.
+2. Put the block as close to the unsafe operation as possible; do not wrap a
+   whole function when one call needs it.
+3. Add the line here, raise the total, and say what makes the block sound.
+4. Run `cargo test -p larphook-core --test safety`.

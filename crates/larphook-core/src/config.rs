@@ -11,9 +11,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorCode, LarpError, LarpResult};
 use crate::logging::LogLevel;
+use crate::text;
 
 /// The current config schema. Bump this when a field changes meaning.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+/// Largest `config.toml` accepted, in bytes.
+pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
 
 /// Default hotkey. Checked against LarpCity's F10 settings menu and F7 camera
 /// key, which it does not collide with.
@@ -231,8 +235,9 @@ impl Config {
     }
 
     /// Parse a config, migrating older schemas. Returns warnings for the log.
-    pub fn parse(text: &str) -> LarpResult<(Self, Vec<String>)> {
-        let mut config: Config = toml::from_str(text).map_err(|error| {
+    pub fn parse(source: &str) -> LarpResult<(Self, Vec<String>)> {
+        text::guard("config.toml", source, MAX_CONFIG_BYTES)?;
+        let mut config: Config = toml::from_str(source).map_err(|error| {
             LarpError::new(ErrorCode::ManifestInvalid, format!("config.toml: {error}"))
         })?;
         let mut warnings = Vec::new();
@@ -250,20 +255,18 @@ impl Config {
     /// Read the config file. A missing file yields defaults; a corrupt file is
     /// moved aside and defaults are used, so startup always continues.
     pub fn load(path: &Path) -> (Self, Vec<String>) {
-        let text = match fs::read_to_string(path) {
+        if !path.exists() {
+            return (
+                Self::default(),
+                vec!["no config.toml: using defaults".to_owned()],
+            );
+        }
+        let text = match text::read(path, "config.toml", MAX_CONFIG_BYTES as u64) {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return (
-                    Self::default(),
-                    vec!["no config.toml: using defaults".to_owned()],
-                );
-            }
             Err(error) => {
                 return (
                     Self::default(),
-                    vec![format!(
-                        "config.toml could not be read ({error}): using defaults"
-                    )],
+                    vec![format!("{}: using defaults", error.message)],
                 );
             }
         };

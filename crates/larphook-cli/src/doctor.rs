@@ -195,8 +195,12 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
     // ---- Compatibility file
     let compatibility_path = layout.larphook_dir().join("compatibility.toml");
     let mut compatibility: Option<CompatibilityManifest> = None;
-    match fs::read_to_string(&compatibility_path) {
-        Ok(text) => match CompatibilityManifest::parse(&text) {
+    match larphook_core::text::read(
+        &compatibility_path,
+        "compatibility.toml",
+        larphook_core::buildinfo::MAX_COMPATIBILITY_BYTES as u64,
+    ) {
+        Ok(source) => match CompatibilityManifest::parse(&source) {
             Ok(manifest) => {
                 let enabled = manifest
                     .capabilities
@@ -225,6 +229,11 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
                 "Correct compatibility.toml, or copy a fresh one from the LarpHook download.",
             ),
         },
+        Err(error) if error.code == larphook_core::ErrorCode::LimitExceeded => report.fail(
+            "compatibility",
+            format!("{}: {}", compatibility_path.display(), error.message),
+            "Correct compatibility.toml; it may not be larger than 64 KiB.",
+        ),
         Err(_) => report.warn(
             "compatibility",
             format!(

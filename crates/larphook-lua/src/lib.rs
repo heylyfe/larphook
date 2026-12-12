@@ -1561,6 +1561,8 @@ impl ScriptHost {
 
 /// Largest file `Larp.Assets.read` returns, the same cap as one archive entry.
 const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
+/// Longest asset name accepted, in bytes.
+const MAX_ASSET_NAME_BYTES: usize = 512;
 
 /// Resolve an asset name inside the package. `safe_join` refuses absolute
 /// paths, drive letters, backslashes and `..`, so a name cannot leave the
@@ -1569,18 +1571,30 @@ fn asset_path(root: &Path, allowed: bool, name: &str) -> Result<PathBuf, String>
     if !allowed {
         return Err("PERMISSION_DENIED: the assets permission is off in mod.toml".to_owned());
     }
+    if name.is_empty() || name.len() > MAX_ASSET_NAME_BYTES {
+        return Err(format!(
+            "LIMIT_EXCEEDED: an asset name must be 1 to {MAX_ASSET_NAME_BYTES} bytes"
+        ));
+    }
     safe_join(root, name).map_err(|error| format!("{}: {}", error.code, error.message))
 }
 
 fn asset_metadata(root: &Path, allowed: bool, name: &str) -> Result<std::fs::Metadata, String> {
     let path = asset_path(root, allowed, name)?;
-    let metadata = std::fs::metadata(&path).map_err(|error| {
+    // Check the link itself first: following a symbolic link could read a file
+    // outside the package, even when the name is clean.
+    let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             format!("NOT_FOUND: no asset {name}")
         } else {
             format!("IO: {error}")
         }
     })?;
+    if metadata.file_type().is_symlink() {
+        return Err(format!(
+            "PERMISSION_DENIED: asset {name} is a symbolic link"
+        ));
+    }
     if !metadata.is_file() {
         return Err(format!("NOT_FOUND: no asset {name}"));
     }

@@ -7,15 +7,19 @@ Date: 2026-12-12. Environment: Linux x64 container (Intel Xeon Platinum 8488C,
 
 ```text
 cargo test --workspace
-260 passed, 0 failed (9 ignored benchmarks)
+298 passed, 0 failed (9 ignored benchmarks)
 ```
 
 | Crate | Tests |
 |---|---|
-| `larphook-core` | 55 |
+| `larphook-core` (unit, includes 6 text guards) | 61 |
+| `larphook-core` (unsafe count guard) | 2 |
 | `larphook-events` | 9 |
 | `larphook-scheduler` | 9 |
-| `larphook-packages` | 46 |
+| `larphook-packages` (unit) | 32 |
+| `larphook-packages` (signing) | 17 |
+| `larphook-packages` (hostile input) | 20 |
+| `larphook-packages` (supply policy) | 4 |
 | `larphook-host` | 21 |
 | `larphook-lua` | 32 |
 | `larphook-diagnostics` | 3 |
@@ -33,6 +37,7 @@ cargo test --workspace
 | `larphook-cli` (unit) | 12 |
 | `larphook-cli` (run: sample mod, event, refusal, Lua error, panic, reload, identical runs) | 7 |
 | `larphook-cli` (scaffold: `new` → pack → sign → load → run → unload) | 1 |
+| `larphook-fuzz` (15 package seeds, 11 manifest seeds, mutations, 1 s runs) | 4 |
 | C ABI layout (C, gcc) | 1 program |
 
 Coverage includes: config migration and quarantine, log rotation, event ordering
@@ -71,6 +76,23 @@ dependency and a missing entry, and assert that each sentence names the mod and
 says `To fix:`. Sample tests load each package in `samples/`, run it, reload it
 and check that the unload callback ran exactly twice: once at the reload and
 once at exit, which fails if the old script was left behind.
+Hardening tests feed hostile input to the real loader: an oversized manifest, a
+deeply nested manifest, a NUL byte, too many dependencies, long author, entry
+and range fields, duplicate entry names, case-only duplicates, a file used as a
+folder, a name with a trailing dot or space, a reserved Windows name, a path
+over 512 bytes, an oversized signature, a signature with 4,097 files, a bad
+hash or an escaping path in a signature, a duplicate signed path, a short
+signature, and an oversized or malformed trust store. Each one is refused with
+one sentence and no newline, and a refused package leaves `packages/` absent.
+The governor tests also prove that the entry guard refuses a duplicate and a
+file/folder clash directly, and that no symbolic-link asset is read.
+The supply test reads `cargo metadata` and fails on a duplicate crate version
+that the policy does not name, a licence with no permissive branch, and an open
+advisory for a locked version; the licence parser is tested with a copyleft
+expression that must fail. The safety test counts the unsafe tokens in every
+source file and compares the number with `docs/SAFETY.md`, and names every file
+that holds one. The fuzz tests run all 26 seeds and a one-second mutation run
+of each target, so normal CI exercises the fuzzer.
 Scaffold tests run the real CLI: `new` writes a mod, `mods pack` builds the
 archive, `mods keygen` and `mods sign` sign it, and the same folder then loads
 in the runtime with the null backends, runs one timer and unloads with one

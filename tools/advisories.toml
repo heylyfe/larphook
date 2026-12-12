@@ -1,0 +1,67 @@
+# Known advisories, reviewed on 2026-12-12 against the crates in Cargo.lock.
+#
+# The supply test fails when a locked version matches an advisory with
+# `status = "open"`. A `not_used` entry needs a reason that names the code we
+# do not build or do not call. The test also fails on a `not_used` entry that no
+# longer matches a locked version, so stale entries are removed instead of
+# growing.
+#
+# Update this file when a dependency changes or a new advisory is published.
+
+updated = "2026-12-12"
+
+[[advisory]]
+id = "RUSTSEC-2025-0168"
+crate = "zip"
+versions = ["2.6.1"]
+summary = "ZipArchive::extract can write outside the destination through a crafted path."
+status = "not_used"
+reason = "LarpHook never calls ZipArchive::extract; it checks every entry name and writes files itself."
+
+[[advisory]]
+id = "RUSTSEC-2026-0368"
+crate = "zip"
+versions = ["2.6.1"]
+summary = "ZipArchive::extract creates symbolic links whose targets are outside the destination."
+status = "not_used"
+reason = "ZipArchive::extract is not called, and extraction refuses every symbolic link entry."
+
+[[advisory]]
+id = "RUSTSEC-2026-0429"
+crate = "zip"
+versions = ["2.6.1"]
+summary = "ZipArchive::extract aborts on a symlink entry with a large declared size."
+status = "not_used"
+reason = "ZipArchive::extract is not called; declared sizes are checked before any entry is read."
+
+[[advisory]]
+id = "RUSTSEC-2026-0545"
+crate = "zip"
+versions = ["2.6.1"]
+summary = "AES entries can be returned without checking their authentication code."
+status = "not_used"
+reason = "The aes-crypto feature is off, and LarpHook never asks for a password."
+
+[[advisory]]
+id = "RUSTSEC-2026-0546"
+crate = "zip"
+versions = ["2.6.1"]
+summary = "ZipArchive::extract can write outside the destination through absolute or chained symlink targets."
+status = "not_used"
+reason = "ZipArchive::extract is not called, and symbolic link entries are refused."
+
+[[advisory]]
+id = "RUSTSEC-2026-0548"
+crate = "zip"
+versions = ["2.6.1"]
+summary = "ZipStreamReader uses local-header names that can differ from the central directory."
+status = "not_used"
+reason = "Only ZipArchive is used; both inspection and extraction list entries by the central directory."
+
+[[advisory]]
+id = "RUSTSEC-2026-0620"
+crate = "curve25519-dalek"
+versions = ["4.1.3"]
+summary = "The AVX-512 backend can produce a wrong scalar multiplication on an attacker-chosen point."
+status = "not_used"
+reason = "The AVX-512 backend is not enabled; the default serial and SIMD backends are not affected."

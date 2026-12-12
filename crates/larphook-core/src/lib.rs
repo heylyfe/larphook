@@ -13,6 +13,7 @@ pub mod error;
 pub mod lifecycle;
 pub mod logging;
 pub mod paths;
+pub mod text;
 
 pub use capabilities::CapabilitySet;
 pub use config::Config;

@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.5.0 — 2026-12-12
+
+### Security
+
+- Hardened every file a stranger can write. Each refusal is one sentence and
+  happens before a byte is written:
+  - `.larpmod` entry names: path escapes, absolute paths, drive letters,
+    backslashes and symbolic links were already refused. Duplicate names
+    (compared without case), a file used as a folder, an entry inside another
+    file, a part that ends with a dot or a space, a Windows device name and a
+    path over 512 bytes are now refused too.
+  - A `mod.toml` over 32 KiB, with a NUL byte or with brackets nested deeper
+    than 32 is refused before the TOML parser runs. The manifest also caps the
+    author (200), entry (260), version range (200) and each dependency table
+    (64 entries).
+  - `signature.toml` is capped at 1 MiB and 4,096 files, every signed path must
+    stay inside the package, every hash must be 64 hex digits and no path may
+    appear twice. Verification uses a map, so a hostile block with thousands of
+    entries cannot make it quadratic.
+  - `trusted-keys.toml` is capped at 1 MiB and 256 keys, each with a valid
+    32-byte key and a unique key id.
+  - `compatibility.toml` and `config.toml` are read with a 64 KiB cap, and
+    `compatibility.toml` caps its build fields and capability flags.
+  - `Larp.Assets.read` refuses a symbolic link and a name over 512 bytes.
+  - Every limit is stated in `docs/SECURITY.md`.
+- `crates/larphook-fuzz`: two seeded fuzz targets, one for the package reader
+  and one for the manifest parser. `cargo test` runs a fixed list of 15 package
+  inputs and 11 manifest inputs plus a one-second mutation run of each target,
+  so every CI run covers them. `fuzz_package` and `fuzz_manifest` run the same
+  code for longer. No new toolchain.
+- `docs/SAFETY.md`: all 56 unsafe occurrences, one line each, with the rule used
+  to count them. `cargo test -p larphook-core --test safety` fails when the
+  count changes without that file. The audit found no block that could be
+  removed: each one crosses the Win32 or C ABI or calls a function pointer.
+- Supply check: `cargo test -p larphook-packages --test supply` fails on an
+  unlisted duplicate crate version, a licence with no permissive choice and an
+  open advisory for a locked crate. The policy is in
+  `tools/supply-policy.toml` and `tools/advisories.toml`; the reasons for the
+  four duplicate pairs and the seven reviewed advisories are in
+  `docs/SUPPLY.md`.
+
+### Changed
+
+- Workspace version 0.5.0.
+
 ## 0.4.0 — 2026-12-12
 
 ### Added

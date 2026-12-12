@@ -8,8 +8,19 @@ use serde::{Deserialize, Serialize};
 
 use larphook_core::error::{ErrorCode, LarpError, LarpResult};
 use larphook_core::paths::{safe_join, validate_mod_id};
+use larphook_core::text;
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+/// Largest `mod.toml` any loader accepts, in bytes.
+pub const MAX_MANIFEST_BYTES: usize = 32 * 1024;
+/// Most entries one dependency table may hold.
+pub const MAX_DEPENDENCIES: usize = 64;
+/// Longest author name accepted, in bytes.
+pub const MAX_AUTHOR_BYTES: usize = 200;
+/// Longest entry path accepted, in bytes.
+pub const MAX_ENTRY_BYTES: usize = 260;
+/// Longest version range accepted, in bytes.
+pub const MAX_RANGE_BYTES: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -109,8 +120,9 @@ pub struct Package {
 }
 
 impl ModManifest {
-    pub fn parse(text: &str) -> LarpResult<Self> {
-        let manifest: Self = toml::from_str(text).map_err(|error| {
+    pub fn parse(source: &str) -> LarpResult<Self> {
+        text::guard("mod.toml", source, MAX_MANIFEST_BYTES)?;
+        let manifest: Self = toml::from_str(source).map_err(|error| {
             LarpError::new(
                 ErrorCode::ManifestInvalid,
                 format!(
@@ -124,11 +136,20 @@ impl ModManifest {
     }
 
     /// Read one `mod.toml`. Every error names the file and says what to change.
+    ///
+    /// The file is size-checked before it is read, so a hostile package cannot
+    /// make the loader allocate a huge string.
     pub fn load(path: &Path) -> LarpResult<Self> {
-        let text = std::fs::read_to_string(path).map_err(LarpError::io(format!(
-            "{}: cannot be read. To fix: check that the file exists and the game can read it",
-            path.display()
-        )))?;
+        let text = text::read(path, "mod.toml", MAX_MANIFEST_BYTES as u64).map_err(|error| {
+            LarpError::new(
+                error.code,
+                format!(
+                    "{}: {}. To fix: check that the file exists and is at most 32 KiB.",
+                    path.display(),
+                    error.message
+                ),
+            )
+        })?;
         Self::parse(&text).map_err(|error| {
             LarpError::new(
                 error.code,
@@ -197,6 +218,15 @@ impl ModManifest {
             )
         })?;
         self.version()?;
+        if self.compatibility.larphook.len() > MAX_RANGE_BYTES {
+            return Err(LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "{}: compatibility.larphook is longer than {MAX_RANGE_BYTES} characters. To fix: write one short version range.",
+                    self.id()
+                ),
+            ));
+        }
         self.larphook_requirement()?;
         if self.r#mod.name.trim().is_empty() || self.r#mod.name.len() > 80 {
             return Err(LarpError::new(
@@ -215,6 +245,40 @@ impl ModManifest {
                     self.id()
                 ),
             ));
+        }
+        if self.r#mod.author.len() > MAX_AUTHOR_BYTES {
+            return Err(LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "{}: the author in mod.toml is longer than {MAX_AUTHOR_BYTES} characters. To fix: shorten it.",
+                    self.id()
+                ),
+            ));
+        }
+        if self.r#mod.entry.len() > MAX_ENTRY_BYTES {
+            return Err(LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "{}: the entry path in mod.toml is longer than {MAX_ENTRY_BYTES} characters. To fix: use a shorter file name.",
+                    self.id()
+                ),
+            ));
+        }
+        for (table, entries) in [
+            ("[dependencies]", &self.dependencies),
+            ("[optional_dependencies]", &self.optional_dependencies),
+            ("[conflicts]", &self.conflicts),
+        ] {
+            if entries.len() > MAX_DEPENDENCIES {
+                return Err(LarpError::new(
+                    ErrorCode::LimitExceeded,
+                    format!(
+                        "{}: {table} lists {} entries, the limit is {MAX_DEPENDENCIES}. To fix: remove the extra lines.",
+                        self.id(),
+                        entries.len()
+                    ),
+                ));
+            }
         }
         if self.permissions.network {
             // Accepted by the schema, refused by the loader unless the user
