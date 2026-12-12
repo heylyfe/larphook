@@ -1,0 +1,42 @@
+# Dependency policy, checked by `cargo test -p larphook-packages --test supply`.
+# Every change here needs a reason in the same commit.
+
+# Permissive licences only. A crate may choose any branch of an OR, so
+# `MIT OR GPL-3.0-only` passes; a crate whose only choice is copyleft fails.
+allowed_licenses = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "LLVM-exception",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+# Two versions of one crate are allowed only with an entry here. The versions
+# must match the lock exactly, so a changed set fails the check.
+[[duplicate]]
+crate = "getrandom"
+versions = ["0.2.17", "0.4.4"]
+reason = "rand_core 0.6 (from ed25519-dalek) asks for 0.2; tempfile 3.27 asks for 0.4."
+
+[[duplicate]]
+crate = "syn"
+versions = ["2.0.119", "3.0.10"]
+reason = "curve25519-dalek-derive pins syn 2; clap, serde and thiserror pin syn 3."
+
+[[duplicate]]
+crate = "windows-sys"
+versions = ["0.61.2", "0.101.0"]
+reason = "mio, notify, rustix and tempfile pin 0.61; anstyle-wincon pins 0.101."
+
+[[duplicate]]
+crate = "windows-link"
+versions = ["0.2.1", "0.101.0"]
+reason = "parking_lot_core and windows-sys 0.61 pin 0.2; windows-sys 0.101 pins 0.101."
