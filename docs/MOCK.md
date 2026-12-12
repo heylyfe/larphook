@@ -1,9 +1,10 @@
 # Test a mod without the game
 
-`larphook-cli mock` runs one mod folder against a stand-in game. The mod loads,
-runs and unloads the same way it does in the game, but no game data is needed.
-The stand-in runs a frame loop on a fake clock, feeds key and mouse input from a
-script, and writes one log line for every call the mod makes.
+`larphook-cli mock` runs mod folders against a stand-in game. A mod loads, runs
+and unloads the same way it does in the game, but no game data is needed. The
+stand-in runs a frame loop on a fake clock, feeds key and mouse input from a
+script, and writes one log line for every call a mod makes. Give more than one
+folder to run several mods together, the way a player does.
 
 This is a developer tool. It is not a game and it is not a player feature.
 
@@ -19,6 +20,12 @@ larphook-cli mock examples/mock-demo \
 
 With no flags the run lasts 3 seconds of fake time: 188 frames of 16 ms.
 
+Several mods share one session:
+
+```
+larphook-cli mock mods/a mods/b mods/c --frames 60
+```
+
 The command prints the first frames, a summary and the exit code. Add `--log
 mock.log` to write what you see, and `--frames-log every.log` to write every
 recorded call.
@@ -27,9 +34,14 @@ recorded call.
 
 Each frame does three things, in this order:
 
-1. the input lines for that frame are applied;
-2. every timer that is due runs, in due order;
-3. the mod's `Larp.OnFrame` callback runs once.
+1. every mod gets its input lines for that frame, in load order;
+2. every timer that is due runs, in load order;
+3. every mod's `Larp.OnFrame` callback runs once, in load order.
+
+A timer that is due earlier runs first, so a timer due at 8 ms does not wait for
+a mod whose frame is longer. Two timers due at the same moment run in load
+order. The log puts the mod id in brackets on every line, so the order is easy
+to check.
 
 `Larp.Time.now()` reports the fake clock, so the value grows by the step on
 each frame. A shape that moves, a countdown or a state machine is testable.
@@ -43,7 +55,8 @@ each frame. A shape that moves, a countdown or a state machine is testable.
 
 A run is capped at 100 000 frames, so a typo cannot start a job that never
 ends. A frame hook that never returns is stopped by the Lua instruction
-budget: the run prints `LIMIT_EXCEEDED` and stops with a nonzero exit code.
+budget: the run prints `LIMIT_EXCEEDED`, unloads that mod and lets the others
+finish.
 
 ## The input script
 
@@ -58,6 +71,17 @@ the second the event, then its arguments. Empty lines and lines that start with
 5 mouse.click left 640 360
 8 mouse.move 320 200
 ```
+
+When the run has more than one mod, put the mod id after the frame. Input then
+reaches only that mod:
+
+```
+2 example.clock key.down p
+2 example.hud mouse.move 320 200
+```
+
+A line with no mod id is refused when several mods run, because the mock cannot
+guess which mod was meant. With one mod, the short form above still works.
 
 | Event | Arguments | Meaning |
 | --- | --- | --- |
@@ -90,26 +114,32 @@ waiting, stops the run with a clear message and a nonzero exit code.
 
 ## The log
 
-One line for each call, in order, with its frame and arguments. Frame `f0000`
-is the load, before the first frame:
+One line for each call, in order, with its frame, the mod that made the call,
+and its arguments. Frame `f0000` is the load, before the first frame:
 
 ```
-f0000 audio.play "assets/chime.wav" volume=0.5
-f0000 prompt.add id=1 label="Open the locker" distance=2.5
-f0001 input.isDown "p"
-f0001 draw.clear
-f0001 draw.text "countdown 2.98" x=20 y=40 size=16
-f0001 draw.rect x=24 y=60 width=20 height=20
-f0002 input.key.down key=p
-f0002 draw.rect x=28 y=60 width=20 height=20
+f0000 [example.mock-demo] audio.play "assets/chime.wav" volume=0.5
+f0000 [example.mock-demo] prompt.add id=1 label="Open the locker" distance=2.5
+f0001 [example.mock-demo] input.isDown "p"
+f0001 [example.mock-demo] draw.clear
+f0001 [example.mock-demo] draw.text "countdown 2.98" x=20 y=40 size=16
+f0001 [example.mock-demo] draw.rect x=24 y=60 width=20 height=20
+f0002 [example.mock-demo] input.key.down key=p
+f0002 [example.mock-demo] draw.rect x=28 y=60 width=20 height=20
 ```
 
-Then the mod's own log lines, the refusals when a mod does not load, and one
-summary line:
+Then the mods' own log lines, the refusals when a mod does not load, one
+summary line for the run, and one line for each mod:
 
 ```
 summary: 5 frame(s), 19 draws, 1 sound(s), 1 prompt(s) answered, 0 timer(s) fired, 4 input event(s), 0 error(s)
+per mod:
+  example.mock-demo: 5 frame(s), 19 call line(s), 0 error(s)
+exit 0: clean
 ```
+
+Each mod line says how many frames the mod ran, how many lines it has in the
+log, and how many errors it caused.
 
 The log has no wall-clock time, so two identical runs print the same lines.
 
@@ -120,29 +150,57 @@ of the first five frames in full, then one line that says how many frames and
 draws the rest holds. The mod's log is cut at 20 lines. `--frames-log <file>`
 writes every recorded call and the summary, so nothing is lost.
 
+## Several mods at once
+
+The loader runs more than one mod. Each one keeps its own data, so a mistake in
+one mod cannot reach another:
+
+| What is separate | What it means |
+| --- | --- |
+| Lua state | A global name in one mod is `nil` in another. |
+| Storage | `data/<mod id>/` per mod. The same key holds one value per mod. |
+| Config | Each mod reads its own `config.toml`. |
+| Assets | Each mod reads files inside its own package folder. |
+| Timers | A timer belongs to the mod that set it, and fires once. |
+
+One mod cannot starve the others. When a mod breaks a rule, errors in its frame
+hook or spends its instruction budget, the stand-in writes one `stopped: <mod
+id>: frame <n>:` line, unloads that mod, and lets the other mods finish every
+frame. The run still exits nonzero, so a script sees the failure.
+
+The mock copies the folders it was given into `--state` and removes any other
+package there, so a folder from an older run cannot join this one. The loader
+sorts packages by mod id, so that is the order the mods run in. When the
+command lists them in a different order, the run says so in one `note:` line.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Every mod loaded and ran without an error. |
 | 1 | A mod was refused, nothing loaded, or an input line stopped the run. |
-| 2 | A Lua error, a draw outside a frame, or a frame budget spent. Read the `[ERROR]` lines and the `stopped:` line. |
+| 2 | A Lua error, a draw outside a frame, or a frame budget spent. The other mods still run, and the run exits 2 at the end. Read the `[ERROR]` lines and the `stopped:` lines. |
 | 3 | A panic was caught. Send the output in a bug report. |
+
+When one mod fails, the run exits with the worst code of the run: 2 for a Lua
+error even when the other mods were clean, and 3 for a panic. A refusal at load
+gives 1 only when no run-time error happened.
 
 ## Options
 
 | Option | What it does |
 | --- | --- |
-| `--state <folder>` | Where storage, config and the copied mod live. Default `<mod>/.larphook-mock`. Keep it to run again on the same data. |
+| `--state <folder>` | Where storage, config and the copied mods live. Default `<first mod folder>/.larphook-mock`. Keep it to run again on the same data. |
 | `--answers <file>` | One prompt answer per line, used in order when a prompt is added. |
 | `--values <file>` | World values for `Larp.World`. `weather = "rain"` at the top, and a `[player]` table with `x`, `y`, `z` and `heading`. |
 | `--event <name>` | Send one framework event after the mods load. |
 
 ## A second run sees the first run's storage
 
-Storage lives under `--state`, which defaults to `<mod>/.larphook-mock`. The
-first run writes `data/<mod id>/...` there. The second run reads it, so a
-counter, a saved setting or a "first run" branch is testable without a game.
+Storage lives under `--state`, which defaults to the first mod folder's
+`.larphook-mock`. The first run writes `data/<mod id>/...` there. The second run
+reads it, so a counter, a saved setting or a "first run" branch is testable
+without a game. With several mods, each one keeps its own folder there.
 
 The mock skips that folder when it copies the mod, so the state never becomes
 part of the package.
