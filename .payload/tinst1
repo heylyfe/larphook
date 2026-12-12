@@ -1,0 +1,140 @@
+fn uninstall(root: &Path, id: &str) -> Run {
+    cli(&["--root", &root.display().to_string(), "uninstall", id])
+}
+
+fn ls(root: &Path) -> Run {
+    cli(&["ls", &root.display().to_string()])
+}
+
+/// Names in the packages folder, to prove no staging folder is left behind.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+fn assert_no_leftovers(root: &Path) {
+    for name in names(&packages(root)) {
+        assert!(
+            !name.starts_with(".staging-"),
+            "a staging folder was left behind: {name}"
+        );
+    }
+}
+
+fn installed_version(root: &Path, id: &str) -> String {
+    let text = fs::read_to_string(installed(root, id).join("mod.toml")).unwrap();
+    text.lines()
+        .find_map(|line| line.strip_prefix("version = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .expect("a version in mod.toml")
+        .to_owned()
+}
+
+#[test]
+fn installs_a_good_package_and_ls_shows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    require_signatures(&root);
+    let (key, public) = keygen(dir.path(), "author");
+    let file = pack(&mod_folder(dir.path(), "example.good", "1.0.0", ""));
+    sign(&file, &key);
+    trust(&root, &public);
+
+    let run = install(&root, &file, &[]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    for wanted in [
+        "installed example.good  \"Example Mod\" 1.0.0",
+        "signature    trusted (",
+        "permissions  storage, assets",
+        "loads now    yes",
+    ] {
+        assert!(
+            run.text.contains(wanted),
+            "missing {wanted:?} in\n{}",
+            run.text
+        );
+    }
+    assert_eq!(installed_version(&root, "example.good"), "1.0.0");
+    assert!(installed(&root, "example.good").join("main.lua").is_file());
+    assert_no_leftovers(&root);
+
+    let after = ls(&root);
+    assert_eq!(after.code, 0, "{}", after.text);
+    assert!(after.text.contains("example.good"), "{}", after.text);
+    assert!(after.text.contains("loads now    yes"), "{}", after.text);
+    assert!(
+        after
+            .text
+            .contains("1 package(s): 1 would load, 0 would not"),
+        "{}",
+        after.text
+    );
+}
+
+#[test]
+fn a_refused_signature_writes_nothing_without_an_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    require_signatures(&root);
+    let file = pack(&mod_folder(dir.path(), "example.unsigned", "1.0.0", ""));
+
+    let run = install(&root, &file, &[]);
+    assert_ne!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text.contains("example.unsigned  \"Example Mod\" 1.0.0"),
+        "{}",
+        run.text
+    );
+    assert!(
+        run.text.contains("Install it anyway? [y/N]"),
+        "{}",
+        run.text
+    );
+    assert!(run.text.contains("not installed"), "{}", run.text);
+    assert!(!installed(&root, "example.unsigned").exists());
+    assert_eq!(names(&packages(&root)), Vec::<String>::new());
+}
+
+#[test]
+fn yes_flag_installs_an_unsigned_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    require_signatures(&root);
+    let file = pack(&mod_folder(dir.path(), "example.unsigned", "1.0.0", ""));
+
+    let run = install(&root, &file, &["--yes"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("signature    unsigned"), "{}", run.text);
+    assert!(!run.text.contains("Install it anyway?"), "{}", run.text);
+    assert_eq!(installed_version(&root, "example.unsigned"), "1.0.0");
+    assert_no_leftovers(&root);
+}
+
+#[test]
+fn a_package_that_would_not_load_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    require_signatures(&root);
+    let (key, public) = keygen(dir.path(), "author");
+    let file = pack(&mod_folder(
+        dir.path(),
+        "example.net",
+        "1.0.0",
+        "network = true",
+    ));
+    sign(&file, &key);
+    trust(&root, &public);
+
+    let run = install(&root, &file, &["--yes"]);
+    assert_ne!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("allow_network_access"), "{}", run.text);
+    assert!(run.text.contains("not installed"), "{}", run.text);
+    assert!(!installed(&root, "example.net").exists());
