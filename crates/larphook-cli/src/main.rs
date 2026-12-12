@@ -43,6 +43,8 @@ enum Command {
     },
     /// Print framework and API versions.
     Version,
+    /// Print the real SHA-256 of `bin/larp.exe`, to pin in compatibility.toml.
+    VerifyExecutable,
     #[command(subcommand)]
     Mods(ModsCommand),
     #[command(subcommand)]
@@ -130,6 +132,7 @@ fn main() -> ExitCode {
             println!("platform {}", std::env::consts::ARCH);
             Ok(())
         }
+        Command::VerifyExecutable => verify_executable(&layout),
         Command::Mods(command) => mods(&layout, command),
         Command::Create(command) => create(command),
         Command::ExportDiagnostics => {
@@ -263,6 +266,28 @@ fn doctor(layout: &Layout, show_capabilities: bool) -> ExitCode {
         println!("\n{problems} problem(s) found.");
         ExitCode::from(2)
     }
+}
+
+/// Print the real executable hash, so the player can paste it into
+/// `compatibility.toml`. A missing file is an error here, with a clear reason.
+fn verify_executable(layout: &Layout) -> Result<(), Box<dyn std::error::Error>> {
+    let path = layout.executable_path();
+    if !path.is_file() {
+        return Err(format!(
+            "{} is missing: there is no game executable to hash. Use --root with the Larp folder that contains bin/larp.exe.",
+            path.display()
+        )
+        .into());
+    }
+    let hash = larphook_core::buildinfo::sha256_file(&path)?;
+    let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+    let compatibility = layout.larphook_dir().join("compatibility.toml");
+    println!("{hash}");
+    println!("file {} ({size} bytes)", path.display());
+    println!("pin it in {}:", compatibility.display());
+    println!("  inside [build]: executable_sha256 = \"{hash}\"");
+    println!("  at the top:      exe_hash = \"warn\" or \"require\"");
+    Ok(())
 }
 
 /// The prefix a disabled package folder starts with. The loader skips every
@@ -700,6 +725,18 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("mod.toml"), lua_manifest(id)).unwrap();
         fs::write(dir.join("main.lua"), "").unwrap();
+    }
+
+    #[test]
+    fn verify_executable_prints_the_hash_and_refuses_a_missing_file() {
+        let root = scratch("exe-hash");
+        let layout = Layout::new(&root);
+        fs::create_dir_all(root.join("bin")).unwrap();
+        let error = verify_executable(&layout).unwrap_err();
+        assert!(error.to_string().contains("missing"), "{error}");
+        fs::write(root.join("bin/larp.exe"), b"a fake game").unwrap();
+        verify_executable(&layout).unwrap();
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
