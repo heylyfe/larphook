@@ -47,6 +47,37 @@ The policy in `compatibility.toml` decides what happens at load: `off` does not
 check, `warn` loads the package and writes one log line, `require` refuses it
 with a clear error and no panic.
 
+## Executable hash pinning
+
+`compatibility.toml` can pin the SHA-256 of the game executable. The loader
+hashes `<Larp>\bin\larp.exe` in 64 KiB chunks, so a large executable is never
+read into memory whole, and compares the result with `[build]
+executable_sha256`. `exe_hash` decides what happens:
+
+- `off`: the file is not read and no hash is checked.
+- `warn` (default): a different hash, or a missing file, writes one line to the
+  log and the game starts as before.
+- `require`: a different hash stops startup with `INCOMPATIBLE_BUILD` and a
+  clear message. A missing file still only warns, because a broken install
+  must never be refused for an absent file.
+
+The pin proves the executable is the one whose hash was written down. It does
+not prove the file is trustworthy: read the hash from your own install with
+`larphook-cli verify-executable --root <Larp folder>`.
+
+## Native plugin guard
+
+Every native plugin call (`LarpHook_PluginInit` and `LarpHook_PluginShutdown`)
+runs inside a Rust panic guard. A panic is caught, logged once with the plugin
+id, the plugin is marked failed, and a second call is refused with an error
+instead of running it again. The other mods keep running and the loader stays
+up.
+
+This is a guard, not a sandbox. An illegal instruction, a stack overflow or a
+hard memory fault inside native code still kills the game process. Nothing can
+recover the process after that. Enable `security.allow_native_packages` only
+for code you trust.
+
 ## Installation safety
 
 `tools/install.ps1`:

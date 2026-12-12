@@ -14,6 +14,18 @@
   refuses an untrusted package and `warn` logs one line. Unsigned packages
   stay readable. A signature proves who made a package, not that its code is
   safe.
+- Executable hash pinning: `compatibility.toml` now reads the SHA-256 of
+  `bin/larp.exe` in 64 KiB chunks and compares it with
+  `[build] executable_sha256`. A new `exe_hash = "off" | "warn" | "require"`
+  setting (default `warn`) decides the result: `off` skips the check, `warn`
+  logs one line and starts, `require` refuses a different hash with
+  `INCOMPATIBLE_BUILD`. A missing file always only warns. New command
+  `larphook-cli verify-executable` prints the real hash to paste in.
+- Native plugin panic guard: `LarpHook_PluginInit` and
+  `LarpHook_PluginShutdown` run inside a panic guard. A panicking plugin is
+  caught, logged once with its id, marked failed and never called again, so the
+  other mods keep running. This is a guard, not a sandbox: an illegal
+  instruction or a hard fault still kills the process.
 - Hot reload now uses a real file watcher (`notify`) in development mode:
   saving a file reloads its mod after 150 ms of quiet, a burst of writes is one
   reload, and deleting a package folder unloads its mod. Marker polling stays

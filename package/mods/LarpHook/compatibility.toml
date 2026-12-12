@@ -7,6 +7,12 @@ schema_version = 1
 # Trusted keys live in trusted-keys.toml beside this file.
 signature = "warn"
 
+# Executable hash pin: "off", "warn" (default) or "require". Run
+# `larphook-cli verify-executable` in the Larp folder and put the printed hash
+# in [build] executable_sha256 below. `require` stops startup when the hash
+# differs; a missing larp.exe only warns. An empty hash skips the check.
+exe_hash = "warn"
+
 [build]
 release = "v1.3.1-amd-rc.4"
 architecture = "x86_64"

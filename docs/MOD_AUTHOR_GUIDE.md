@@ -64,7 +64,10 @@ Rules:
   LarpHook loads the DLL, calls `LarpHook_PluginInit(api)` and calls
   `LarpHook_PluginShutdown` at clean exit. A non-zero init result rejects the
   package. The DLL is never unloaded. The loader ran on Windows x64 with the
-  example DLL; loading inside the game is not tested.
+  example DLL; loading inside the game is not tested. A panic in either call is
+  caught, logged once with the plugin id, and the plugin is not called again.
+  This is a guard, not a sandbox: an illegal instruction or a hard fault in
+  your code still kills the process.
   A DLL placed directly in `mods\` is loaded by the upstream loader instead and
   must resolve `LarpHook_GetAPI` itself.
 - `network = true` is refused unless the user sets

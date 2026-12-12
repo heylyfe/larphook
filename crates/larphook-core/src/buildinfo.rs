@@ -90,6 +90,118 @@ impl fmt::Display for SignaturePolicy {
     }
 }
 
+/// What to do when the game executable hash does not match the pinned value.
+///
+/// Set in `compatibility.toml` as `exe_hash = "off" | "warn" | "require"`.
+/// The default is `warn`, so a different build still starts and writes one
+/// line to the log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExeHashPolicy {
+    /// Do not hash the executable at all.
+    Off,
+    /// Start, and log one line when the hash differs or the file is missing.
+    #[default]
+    Warn,
+    /// Refuse to start when the hash differs. A missing file still only warns.
+    Require,
+}
+
+impl ExeHashPolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Warn => "warn",
+            Self::Require => "require",
+        }
+    }
+}
+
+impl fmt::Display for ExeHashPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The decision the executable hash policy produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExeHashDecision {
+    /// The policy is `off`, or the manifest pins no hash.
+    Skipped,
+    Match,
+    /// Start anyway, and write this line to the log.
+    Warn(String),
+    /// Do not start.
+    Refuse(LarpError),
+}
+
+/// What the hash check measured and decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExeHashReport {
+    /// The executable's SHA-256, when the file was read.
+    pub actual: Option<String>,
+    /// The executable's size in bytes, when the file was read.
+    pub size: u64,
+    pub decision: ExeHashDecision,
+}
+
+/// Hash `path` in 64 KiB chunks and compare it with `pinned`.
+///
+/// The file is never read into memory whole. A missing or unreadable file is
+/// never fatal: the report warns whatever the policy, because a broken install
+/// must still start with the old behaviour.
+pub fn check_executable(path: &Path, pinned: &str, policy: ExeHashPolicy) -> ExeHashReport {
+    let pinned = pinned.trim();
+    if policy == ExeHashPolicy::Off || pinned.is_empty() {
+        return ExeHashReport {
+            actual: None,
+            size: 0,
+            decision: ExeHashDecision::Skipped,
+        };
+    }
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    let actual = match sha256_file(path) {
+        Ok(hash) => hash,
+        Err(error) => {
+            return ExeHashReport {
+                actual: None,
+                size,
+                decision: ExeHashDecision::Warn(format!(
+                    "the game executable {} cannot be read ({}): the pinned hash {} is not checked; starting anyway",
+                    path.display(),
+                    error.message,
+                    short_hash(pinned)
+                )),
+            };
+        }
+    };
+    let decision = if actual.eq_ignore_ascii_case(pinned) {
+        ExeHashDecision::Match
+    } else {
+        let message = format!(
+            "the game executable {} has hash {} but compatibility.toml pins {}; run `larphook-cli verify-executable` in the Larp folder to print the real hash",
+            path.display(),
+            actual,
+            pinned
+        );
+        match policy {
+            ExeHashPolicy::Require => {
+                ExeHashDecision::Refuse(LarpError::new(ErrorCode::IncompatibleBuild, message))
+            }
+            _ => ExeHashDecision::Warn(message),
+        }
+    };
+    ExeHashReport {
+        actual: Some(actual),
+        size,
+        decision,
+    }
+}
+
+fn short_hash(hash: &str) -> &str {
+    &hash[..hash.len().min(12)]
+}
+
 /// The compatibility manifest shipped beside the framework.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +209,8 @@ pub struct CompatibilityManifest {
     pub schema_version: u32,
     #[serde(default)]
     pub signature: SignaturePolicy,
+    #[serde(default)]
+    pub exe_hash: ExeHashPolicy,
     pub build: BuildSection,
     #[serde(default)]
     pub capabilities: BTreeMap<String, bool>,
@@ -324,6 +438,143 @@ vehicle_management = false
             "schema_version = 1\nsignature = \"maybe\"",
         );
         assert!(CompatibilityManifest::parse(&bad).is_err());
+    }
+
+    #[test]
+    fn the_exe_hash_policy_defaults_to_warn_and_parses_each_value() {
+        let manifest = CompatibilityManifest::parse(MANIFEST).unwrap();
+        assert_eq!(manifest.exe_hash, ExeHashPolicy::Warn);
+        for (text, expected) in [
+            ("off", ExeHashPolicy::Off),
+            ("warn", ExeHashPolicy::Warn),
+            ("require", ExeHashPolicy::Require),
+        ] {
+            let with_policy = MANIFEST.replace(
+                "schema_version = 1",
+                &format!("schema_version = 1\nexe_hash = \"{text}\""),
+            );
+            assert_eq!(
+                CompatibilityManifest::parse(&with_policy).unwrap().exe_hash,
+                expected
+            );
+        }
+        let bad = MANIFEST.replace(
+            "schema_version = 1",
+            "schema_version = 1\nexe_hash = \"maybe\"",
+        );
+        assert!(CompatibilityManifest::parse(&bad).is_err());
+    }
+
+    fn temp_exe(bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("larp.exe");
+        std::fs::write(&path, bytes).unwrap();
+        let hash = sha256_file(&path).unwrap();
+        (dir, path, hash)
+    }
+
+    #[test]
+    fn a_matching_pinned_hash_passes() {
+        let (_dir, path, hash) = temp_exe(b"a small game executable");
+        let report = check_executable(&path, &hash, ExeHashPolicy::Require);
+        assert_eq!(report.decision, ExeHashDecision::Match);
+        assert_eq!(report.actual.as_deref(), Some(hash.as_str()));
+        assert_eq!(report.size, 23);
+    }
+
+    #[test]
+    fn a_different_hash_warns() {
+        let (_dir, path, _) = temp_exe(b"one build");
+        let report = check_executable(&path, &"00".repeat(32), ExeHashPolicy::Warn);
+        assert_eq!(report.actual.as_deref().map(str::len), Some(64));
+        match report.decision {
+            ExeHashDecision::Warn(message) => {
+                assert!(message.contains("but compatibility.toml pins"), "{message}");
+                assert!(message.contains("verify-executable"), "{message}");
+            }
+            other => panic!("expected a warning, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_different_hash_refuses_under_require() {
+        let (_dir, path, _) = temp_exe(b"one build");
+        let report = check_executable(&path, &"00".repeat(32), ExeHashPolicy::Require);
+        match report.decision {
+            ExeHashDecision::Refuse(error) => {
+                assert_eq!(error.code, ErrorCode::IncompatibleBuild);
+                assert!(error.message.contains("has hash"), "{error}");
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_missing_file_warns_and_does_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing");
+        for policy in [ExeHashPolicy::Warn, ExeHashPolicy::Require] {
+            let report = check_executable(&path, &"ab".repeat(32), policy);
+            assert!(report.actual.is_none());
+            match report.decision {
+                ExeHashDecision::Warn(message) => {
+                    assert!(message.contains("cannot be read"), "{message}");
+                    assert!(message.contains("starting anyway"), "{message}");
+                }
+                other => panic!("a missing file must only warn, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn off_skips_the_hash_without_reading_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        let report = check_executable(&missing, &"ab".repeat(32), ExeHashPolicy::Off);
+        assert_eq!(report.decision, ExeHashDecision::Skipped);
+        assert!(report.actual.is_none());
+        let unpinned = check_executable(&missing, "", ExeHashPolicy::Require);
+        assert_eq!(unpinned.decision, ExeHashDecision::Skipped);
+    }
+
+    /// A `Read` that hands out a few bytes at a time, so the test proves the
+    /// digest does not depend on the read size.
+    struct TinyChunks {
+        data: Vec<u8>,
+        offset: usize,
+    }
+
+    impl Read for TinyChunks {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let take = buffer.len().min(7).min(self.data.len() - self.offset);
+            buffer[..take].copy_from_slice(&self.data[self.offset..self.offset + take]);
+            self.offset += take;
+            Ok(take)
+        }
+    }
+
+    #[test]
+    fn a_large_file_is_streamed_to_the_same_result_as_a_small_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("larp.exe");
+        let pattern = b"LarpCity executable padding, 64 bytes of it per block........";
+        let mut data = Vec::with_capacity(3 * 1024 * 1024);
+        while data.len() < 3 * 1024 * 1024 {
+            data.extend_from_slice(pattern);
+        }
+        std::fs::write(&path, &data).unwrap();
+        let from_file = sha256_file(&path).unwrap();
+        let from_stream = sha256_reader(TinyChunks {
+            data: data.clone(),
+            offset: 0,
+        })
+        .unwrap();
+        assert_eq!(from_file, from_stream);
+        let small = sha256_reader(b"abc".as_slice()).unwrap();
+        assert_ne!(from_file, small);
+        let report = check_executable(&path, &from_file, ExeHashPolicy::Require);
+        assert_eq!(report.decision, ExeHashDecision::Match);
+        assert_eq!(report.size, data.len() as u64);
     }
 
     #[test]
