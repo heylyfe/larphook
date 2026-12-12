@@ -26,7 +26,8 @@ loader only. The small samples in `examples/` stay here for tests.
 | Scheduler (timers, budget, cancellation, coalescing) | Implemented, unit tested |
 | Package manifests, dependency resolver, `.larpmod` install/rollback | Implemented, unit tested |
 | Lua runtime, sandbox, memory and instruction limits | Implemented, unit tested |
-| Hot reload (explicit and marker-file) | Implemented, unit tested |
+| Hot reload (file watcher with a 150 ms debounce) | Implemented, unit tested |
+| Package signing (ed25519) and trust store | Implemented, unit tested |
 | Native C ABI v1 and SDK headers | Implemented; layout checked against the C header |
 | Native package init/shutdown (`security.allow_native_packages`) | Lifecycle tested with a mock loader; Windows loader ran on Windows x64 with the example DLL; in-game load not tested |
 | CLI: doctor, mods, pack, install, create | Implemented; smoke tested |

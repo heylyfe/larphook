@@ -21,8 +21,31 @@
 - Native packages in `packages/` unless `security.allow_native_packages = true`.
   Such code is not sandboxed: loading it runs code in the game process.
 - Network permission unless the user enables it, and there is no network API.
+- A package that is unsigned, signed by an unknown key or changed when
+  `compatibility.toml` sets `signature = "require"`.
 - Auto-execution of downloaded packages: installation is an explicit command.
 - Administrator rights, antivirus changes, authentication or licensing bypass.
+
+## Package signing: what it proves and what it does not
+
+A `.larpmod` can carry an ed25519 signature. The block covers the path and
+SHA-256 hash of every shipped file, so a changed file, an added file or a
+missing file breaks it.
+
+- A signature proves **which key signed a package** and that the signed files
+  did not change after signing.
+- A signature does **not** prove the code is safe. A trusted key can sign
+  hostile code. Read the Lua and check the permissions before you trust a key.
+- The framework does not decide who to trust. You add a public key to
+  `trusted-keys.toml` with `larphook-cli mods trust <public-key-file>`.
+- `signature.toml` itself and the user's `config.toml` are not covered. The
+  config file belongs to the player, so an edit does not break a signature.
+- The private key is never logged and never read by the loader. Keep it out of
+  every package and out of version control.
+
+The policy in `compatibility.toml` decides what happens at load: `off` does not
+check, `warn` loads the package and writes one log line, `require` refuses it
+with a clear error and no panic.
 
 ## Installation safety
 

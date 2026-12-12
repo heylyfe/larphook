@@ -14,7 +14,7 @@
 
 ## What exists
 
-- 11-crate workspace, 132 automated tests.
+- 11-crate workspace, 206 automated tests.
 - `LarpHook.dll` cdylib with minimal `DllMain`, clean shutdown signal and
   `LarpHook_GetAPI`.
 - Compatibility manifest for `v1.3.1-amd-rc.4` with game capabilities off.
@@ -35,7 +35,8 @@
   resolve `LarpHook_GetAPI` themselves.
 - Lua isolation is a safety limit, not a security boundary.
 - Idle pump sleeps 2 ms; timers have ~2 ms granularity, not frame-exact.
-- No file watcher; reload uses an explicit call or a marker file.
+- Hot reload watches `packages/` with `notify` in development mode. When the
+  platform cannot watch, it falls back to marker polling every 250 ms.
 
 ## Next steps
 

@@ -4,6 +4,21 @@
 
 ### Added
 
+- Package signing: an ed25519 `signature.toml` inside a `.larpmod` archive or a
+  package folder covers the path and SHA-256 of every shipped file, so a
+  changed, added or missing file breaks it. New commands
+  `larphook-cli mods keygen`, `mods sign <file>`, `mods verify <file>` and
+  `mods trust <public-key-file>`, plus a `trusted-keys.toml` store in the
+  LarpHook folder. `compatibility.toml` gains
+  `signature = "off" | "warn" | "require"` (default `warn`); `require`
+  refuses an untrusted package and `warn` logs one line. Unsigned packages
+  stay readable. A signature proves who made a package, not that its code is
+  safe.
+- Hot reload now uses a real file watcher (`notify`) in development mode:
+  saving a file reloads its mod after 150 ms of quiet, a burst of writes is one
+  reload, and deleting a package folder unloads its mod. Marker polling stays
+  as the fallback when a watcher cannot start.
+
 - `Larp.Audio`: `play(name, opts)`, `stop(handle)`, `setMasterVolume(volume)` and
   `masterVolume()`. It needs `audio = true` in `mod.toml` (default off) and the
   `audio` capability, and it reuses the `Larp.Assets` name rules. A new
