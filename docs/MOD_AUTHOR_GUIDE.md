@@ -127,18 +127,59 @@ Then either call `Runtime::reload(id)` from the runtime API or run:
 larphook-cli --root C:\Larp mods reload example.performance-hud
 ```
 
-The marker is picked up within about 250 ms. A broken edit leaves the working
-version running.
+The runtime watches `packages/` with a real file watcher, so the usual way is
+to save the file. That mod reloads after the folder has been quiet for 150 ms,
+so a burst of writes is one reload. A broken edit leaves the working version
+running. A deleted package folder unloads its mod; a native plugin stays loaded
+until the game restarts.
 
-In development mode the runtime also watches each Lua mod's `config.toml`. Save
-the file and that mod reloads within about 250 ms, so `Larp.Config` changes take
-effect without a restart. The check reads the file and compares the bytes; a
-save with the same content does nothing. Write the whole file rather than
+The watcher also covers each Lua mod's `config.toml`, so `Larp.Config` changes
+take effect without a restart. The check reads the file and compares the bytes;
+a save with the same content does nothing. Write the whole file rather than
 patching it in place: a half-written file is read as empty config, and the next
 save fixes it with one more reload.
 
-Outside development mode, nothing is watched. A new `config.toml` is read at the
-next start.
+When the platform cannot watch files, the runtime keeps the old fallback: a
+`.reload-<id>` marker written by `larphook-cli mods reload` is polled every
+250 ms. Outside development mode, nothing is watched; a new `config.toml` is
+read at the next start.
+
+## Signing your package
+
+A signature proves who made a package and that its files did not change. It
+does not prove that the code is safe.
+
+```powershell
+# Once per author. Keep the private key out of every package.
+larphook-cli mods keygen --key C:\keys\author.key --label "Your name"
+
+larphook-cli mods pack .\my-mod --output .\my-mod-1.0.0.larpmod
+larphook-cli mods sign .\my-mod-1.0.0.larpmod --key C:\keys\author.key
+larphook-cli mods verify .\my-mod-1.0.0.larpmod
+```
+
+`mods sign` also accepts a package folder; it writes `signature.toml` into the
+folder or the archive. The block lists the path and SHA-256 of every file, and
+the ed25519 signature covers that list. A changed file, an added file or a
+missing file fails the check. Old packages without a signature still load.
+
+Share the `.pub` file. Players add it once:
+
+```powershell
+larphook-cli --root C:\Larp mods trust .\author.pub --label "Your name"
+```
+
+That writes `Larp/mods/LarpHook/trusted-keys.toml`. The policy lives in
+`Larp/mods/LarpHook/compatibility.toml`:
+
+| `signature` | Effect |
+|---|---|
+| `"off"` | No check at all. |
+| `"warn"` (default) | Load the package and log one line when it is unsigned, unknown or changed. |
+| `"require"` | Refuse the package. The log names the reason and the mod does not run. |
+
+`signature.toml` and the player's `config.toml` are never signed, so a player
+can edit the config without breaking the signature.
 
 ## Debugging
 

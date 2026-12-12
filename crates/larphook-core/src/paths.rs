@@ -4,6 +4,7 @@
 //! ```text
 //! Larp/mods/LarpHook.dll
 //! Larp/mods/LarpHook/config.toml
+//! Larp/mods/LarpHook/trusted-keys.toml
 //! Larp/mods/LarpHook/packages/
 //! Larp/mods/LarpHook/data/
 //! Larp/mods/LarpHook/logs/larphook.log
@@ -62,6 +63,11 @@ impl Layout {
 
     pub fn data_dir(&self) -> PathBuf {
         self.larphook_dir().join("data")
+    }
+
+    /// Public keys the user chose to trust, as `trusted-keys.toml`.
+    pub fn trust_store_path(&self) -> PathBuf {
+        self.larphook_dir().join("trusted-keys.toml")
     }
 
     pub fn logs_dir(&self) -> PathBuf {
@@ -205,6 +211,10 @@ mod tests {
         assert_eq!(
             layout.packages_dir(),
             Path::new("/opt/Larp/mods/LarpHook/packages")
+        );
+        assert_eq!(
+            layout.trust_store_path(),
+            Path::new("/opt/Larp/mods/LarpHook/trusted-keys.toml")
         );
     }
 

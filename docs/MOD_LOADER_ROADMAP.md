@@ -22,14 +22,14 @@ Everything else is framework work.
 | Input binding | Blocked: no input hook | `crates/larphook-host/src/lib.rs`, `larphook-lua/src/lib.rs` | Yes |
 | Model and mesh access | Blocked: no render or asset hook; only raw bytes via `Larp.Assets` | `larphook-host/src/lib.rs`, `larphook-lua/src/lib.rs` | Yes |
 | Entity and world access | Blocked: no world interface | `larphook-host/src/lib.rs`, `larphook-lua/src/lib.rs` | Yes |
-| Package signing and trust | Missing: packages are validated but not signed | `packages/src/manifest.rs`, `packages/src/archive.rs`, `larphook-runtime/src/lib.rs` | No |
+| Package signing and trust | Done: ed25519 block over every file, trust store, `off`/`warn`/`require` policy | `packages/src/sign.rs`, `core/src/buildinfo.rs`, `larphook-cli/src/main.rs`, `larphook-runtime/src/lib.rs` | No |
 | Dependency resolution | Done: order, cycles, conflicts, optional deps | `crates/larphook-packages/src/resolver.rs` | No |
 | Per-mod permissions | Done: `storage`, `input`, `ui`, `network`, `assets`, `audio`, `ui.prompts` | `packages/src/manifest.rs`, `larphook-lua/src/lib.rs` | No |
 | Crash isolation for Lua | Done: errors are logged and quarantined, the game keeps running | `crates/larphook-lua/src/lib.rs`, `larphook-runtime/src/lib.rs` | No |
 | Crash isolation for native plugins | Missing: a native plugin shares the game process | `crates/larphook-host/src/native.rs`, `larphook-runtime/src/lib.rs` | No |
 | Logging and diagnostics | Done: rotating log, session recovery, `Larp.Diagnostics` | `crates/larphook-core/src/logging.rs`, `larphook-diagnostics` | No |
-| Hot reload | Done: explicit call, `.reload-<id>` marker, `config.toml` watch in development mode | `crates/larphook-runtime/src/lib.rs` | No |
-| File watcher (no marker file) | Missing: polling every 250 ms instead | `crates/larphook-runtime/src/lib.rs` | No |
+| Hot reload | Done: explicit call, real file watcher, `config.toml` watch, deleted folder unloads the mod | `crates/larphook-runtime/src/lib.rs`, `crates/larphook-runtime/src/watch.rs` | No |
+| File watcher (no marker file) | Done: `notify` watcher with a 150 ms debounce; marker polling only as a fallback when no watcher starts | `crates/larphook-runtime/src/watch.rs` | No |
 | Version compatibility | Done: semver per mod, `compatibility.toml` per build, unknown builds keep game capabilities off | `packages/src/manifest.rs`, `core/src/buildinfo.rs` | No |
 | Executable hash pinning | Done when set in `compatibility.toml`; the shipped file does not set it yet | `core/src/buildinfo.rs`, `package/mods/LarpHook/compatibility.toml` | No |
 

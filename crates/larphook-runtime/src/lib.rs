@@ -5,29 +5,35 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::ffi::{CStr, CString, c_char};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use larphook_core::buildinfo::{BuildInfo, CompatibilityManifest, CompatibilityStatus};
+use larphook_core::buildinfo::{
+    BuildInfo, CompatibilityManifest, CompatibilityStatus, SignaturePolicy,
+};
 use larphook_core::capabilities::CapabilitySet;
 use larphook_core::config::Config;
 use larphook_core::error::{ErrorCode, LarpError, LarpResult};
 use larphook_core::lifecycle::LifecycleState;
 use larphook_core::logging::{LogLevel, Logger};
-use larphook_core::paths::{Layout, safe_join};
+use larphook_core::paths::Layout;
 use larphook_diagnostics::{SessionRecord, SessionTracker};
 use larphook_events::{Event, EventBus, names};
 #[cfg_attr(windows, allow(unused_imports))]
 use larphook_host::{
     DetachedHost, GameHost, HostBuild, NativePlugin, NativePluginLoader, UnsupportedLoader,
 };
-use larphook_lua::{LuaLimits, ModPermissions, ScriptHost};
-use larphook_packages::{Candidate, ModManifest, ModType, Rejection, resolve};
+use larphook_lua::{LuaLimits, ScriptHost};
+use larphook_packages::{ModManifest, Rejection, TrustStore};
 use larphook_scheduler::{Scheduler, SchedulerLimits};
-use semver::Version;
 use serde_json::json;
+
+mod load;
+mod watch;
+use load::{PackageLoader, check_signature, load_packages, mod_permissions};
+use watch::{PackageWatcher, WatchChange};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -138,6 +144,13 @@ pub struct Runtime {
     last_reload_poll: Instant,
     /// Last seen `config.toml` bytes per Lua mod, for the config watch.
     config_snapshots: HashMap<String, Option<Vec<u8>>>,
+    /// `compatibility.toml`'s signature policy, and the keys the user trusts.
+    signature_policy: SignaturePolicy,
+    trust: TrustStore,
+    /// Package folder to mod id, for the watcher.
+    folders: HashMap<PathBuf, String>,
+    /// Development-mode watcher. `None` means marker polling instead.
+    watcher: Option<PackageWatcher>,
 }
 
 struct LoadedNative {
@@ -243,7 +256,20 @@ impl Runtime {
             lifecycle: host.lifecycle_state(),
         };
 
+        // Policy for signed packages. `compatibility.toml` decides; without one
+        // the default is `warn`, so nothing is refused by surprise.
+        let mut signature_policy = SignaturePolicy::default();
         if let Some(manifest) = load_compatibility(&layout, &build, &logger)? {
+            signature_policy = manifest.signature;
+            if signature_policy != SignaturePolicy::Warn {
+                logger.log(
+                    LogLevel::Info,
+                    "packages",
+                    None,
+                    None,
+                    &format!("signature policy: {signature_policy}"),
+                );
+            }
             let compatibility = manifest.check(&build);
             match compatibility.status {
                 CompatibilityStatus::Verified => {
@@ -296,6 +322,14 @@ impl Runtime {
         let mut native = Vec::new();
         scripts.set_lifecycle(host.lifecycle_state());
 
+        let trust = {
+            let (store, problem) = TrustStore::load(&layout.trust_store_path());
+            if let Some(problem) = problem {
+                logger.log(LogLevel::Warn, "packages", None, None, &problem);
+            }
+            store
+        };
+
         session.stage("packages")?;
         let safe_mode = config.framework.safe_mode || options.safe_mode;
         if safe_mode {
@@ -313,6 +347,8 @@ impl Runtime {
                     config: &config,
                     logger: &logger,
                     loader: loader.as_ref(),
+                    signature_policy,
+                    trust: &trust,
                 },
                 &mut scripts,
                 &mut native,
@@ -348,10 +384,16 @@ impl Runtime {
             error_counts: HashMap::new(),
             last_reload_poll: Instant::now(),
             config_snapshots: HashMap::new(),
+            signature_policy,
+            trust,
+            folders: HashMap::new(),
+            watcher: None,
         };
         // Record each mod's config as it was at load, so the watch reacts to
         // edits only, not to the file that was already there.
         runtime.seed_config_snapshots();
+        runtime.seed_folders();
+        runtime.start_watcher();
         runtime.bus.dispatch(Event::with_payload(
             names::LIFECYCLE_CHANGED,
             json!({ "state": runtime.report.lifecycle.as_str() }),
@@ -414,6 +456,9 @@ impl Runtime {
             ));
         };
         let manifest = ModManifest::load(&root.join("mod.toml"))?;
+        // The folder may have changed since it loaded, so check the policy
+        // again. A refused reload keeps the running script.
+        check_signature(self.signature_policy, &self.trust, id, &root, &self.logger)?;
         self.scripts.reload(
             id,
             &root,
@@ -428,10 +473,163 @@ impl Runtime {
         Ok(())
     }
 
-    /// Development mode only: a `.reload-<id>` marker in `packages/` asks for
-    /// a reload, and a changed `config.toml` asks for one too.
-    /// `larphook-cli mods reload` writes the marker. Polled at most four times
-    /// a second, so the check is negligible.
+    /// Development mode only: act on what the file watcher saw.
+    fn poll_changes(&mut self) {
+        if !self.config.framework.development_mode {
+            return;
+        }
+        if self.watcher.is_some() {
+            self.poll_watcher();
+        } else {
+            self.poll_reload_requests();
+        }
+    }
+
+    /// Reload each changed mod once and unload a mod whose folder is gone.
+    /// The debounce lives in the watcher, so a burst of writes is one reload.
+    fn poll_watcher(&mut self) {
+        let Some(watcher) = self.watcher.as_mut() else {
+            return;
+        };
+        let changes = watcher.poll();
+        for change in changes {
+            match change {
+                WatchChange::Marker(id) => {
+                    self.reload_with_reason(&id, "reload requested by marker")
+                }
+                WatchChange::Folder {
+                    folder,
+                    config_only,
+                } => {
+                    let root = self.layout.packages_dir().join(&folder);
+                    let Some(id) = self.folders.get(&root).cloned() else {
+                        continue;
+                    };
+                    if !self.report.loaded.iter().any(|loaded| loaded == &id) {
+                        continue;
+                    }
+                    if !root.join("mod.toml").is_file() {
+                        self.unload_mod(&id, "package folder removed, unloaded");
+                        continue;
+                    }
+                    if config_only {
+                        // Compare the bytes, so a save that changes nothing does
+                        // not reload the mod.
+                        let current = std::fs::read(root.join("config.toml")).ok();
+                        if self.config_snapshots.get(&id) == Some(&current) {
+                            continue;
+                        }
+                        self.config_snapshots.insert(id.clone(), current);
+                        self.reload_with_reason(&id, "config.toml changed, reloaded");
+                    } else {
+                        self.reload_with_reason(&id, "file changed, reloaded");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reload one loaded mod and log the outcome. A failed reload keeps the
+    /// running script, as an explicit reload does.
+    fn reload_with_reason(&mut self, id: &str, reason: &str) {
+        if !self.report.loaded.iter().any(|loaded| loaded == id) {
+            return;
+        }
+        match self.reload(id) {
+            Ok(()) => {
+                self.logger
+                    .log(LogLevel::Info, "packages", Some(id), None, reason);
+                let root = find_package_root(&self.layout, id);
+                let config = root.map(|root| std::fs::read(root.join("config.toml")).ok());
+                if let Some(config) = config {
+                    self.config_snapshots.insert(id.to_owned(), config);
+                }
+            }
+            Err(error) => {
+                self.logger.log(
+                    LogLevel::Warn,
+                    "packages",
+                    Some(id),
+                    Some(error.code),
+                    &format!(
+                        "{reason}; reload failed, old script kept: {}",
+                        error.message
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Unload a Lua mod whose package folder was deleted. A native plugin
+    /// cannot be unloaded, so it is reported and stays until a restart.
+    fn unload_mod(&mut self, id: &str, reason: &str) {
+        if self.native.iter().any(|loaded| loaded.id == id) {
+            self.logger.log(
+                LogLevel::Warn,
+                "packages",
+                Some(id),
+                None,
+                &format!("{reason}; a native plugin stays loaded until the game restarts"),
+            );
+            return;
+        }
+        self.scripts.unload(id);
+        self.report.loaded.retain(|loaded| loaded != id);
+        self.config_snapshots.remove(id);
+        self.error_counts.remove(id);
+        self.folders.retain(|_, loaded| loaded != id);
+        self.logger
+            .log(LogLevel::Warn, "packages", Some(id), None, reason);
+        let _ = self.bus.dispatch(Event::with_payload(
+            names::MOD_DISABLED,
+            json!({ "id": id }),
+        ));
+    }
+
+    /// Start the file watcher in development mode. When the platform cannot
+    /// watch, the marker polling below keeps working instead.
+    fn start_watcher(&mut self) {
+        if !self.config.framework.development_mode {
+            return;
+        }
+        let directory = self.layout.packages_dir();
+        match PackageWatcher::start(&directory) {
+            Ok(watcher) => {
+                self.watcher = Some(watcher);
+                self.logger.log(
+                    LogLevel::Info,
+                    "packages",
+                    None,
+                    None,
+                    &format!("watching {} for changes", directory.display()),
+                );
+            }
+            Err(reason) => {
+                self.logger.log(
+                    LogLevel::Warn,
+                    "packages",
+                    None,
+                    Some(ErrorCode::Unsupported),
+                    &format!("{reason}; falling back to marker polling every 250 ms"),
+                );
+            }
+        }
+    }
+
+    /// Map each loaded mod to its package folder, so a watcher event for a
+    /// folder can be turned into a mod id, including after the folder is gone.
+    fn seed_folders(&mut self) {
+        for id in self.report.loaded.clone() {
+            if let Some(root) = find_package_root(&self.layout, &id) {
+                self.folders.insert(root, id);
+            }
+        }
+    }
+
+    /// Fallback when no watcher is available: a `.reload-<id>` marker in
+    /// `packages/` asks for a reload, and a changed `config.toml` asks for one
+    /// too. `larphook-cli mods reload` writes the marker. Polled at most four
+    /// times a second, so the check is negligible.
     fn poll_reload_requests(&mut self) {
         if !self.config.framework.development_mode {
             return;
@@ -540,7 +738,7 @@ impl Runtime {
 
     /// One scheduler turn. `now_ms` is monotonic time supplied by the caller.
     pub fn tick(&mut self, now_ms: u64) {
-        self.poll_reload_requests();
+        self.poll_changes();
         let budget = Duration::from_secs_f64(self.config.scheduler.frame_budget_ms / 1000.0);
         self.scripts.pump(now_ms, budget);
 
@@ -664,219 +862,6 @@ fn load_compatibility(
     Ok(Some(manifest))
 }
 
-/// The permissions a script sees: each one defaults to off in `mod.toml`.
-fn mod_permissions(manifest: &ModManifest) -> ModPermissions {
-    ModPermissions {
-        assets: manifest.permissions.assets,
-        audio: manifest.permissions.audio,
-        prompts: manifest.permissions.ui_prompts,
-    }
-}
-
-struct PackageLoader<'a> {
-    layout: &'a Layout,
-    config: &'a Config,
-    logger: &'a Logger,
-    loader: &'a dyn NativePluginLoader,
-}
-
-fn load_packages(
-    context: PackageLoader<'_>,
-    scripts: &mut ScriptHost,
-    native: &mut Vec<LoadedNative>,
-    session: &mut SessionTracker,
-    report: &mut StartupReport,
-) {
-    let PackageLoader {
-        layout,
-        config,
-        logger,
-        loader,
-    } = context;
-    let mut candidates = Vec::new();
-    let entries = match std::fs::read_dir(layout.packages_dir()) {
-        Ok(entries) => entries,
-        Err(error) => {
-            logger.log(
-                LogLevel::Warn,
-                "packages",
-                None,
-                Some(ErrorCode::Io),
-                &format!(
-                    "could not read {}: {error}",
-                    layout.packages_dir().display()
-                ),
-            );
-            return;
-        }
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        if name.starts_with('.') {
-            continue;
-        }
-        let manifest_path = path.join("mod.toml");
-        if !manifest_path.is_file() {
-            continue;
-        }
-        match ModManifest::load(&manifest_path) {
-            Ok(manifest) => match manifest.check_permissions(
-                config.security.allow_native_packages,
-                config.security.allow_network_access,
-            ) {
-                Ok(()) => candidates.push(Candidate::new(manifest, manifest_path)),
-                Err(error) => report.rejected.push(Rejection {
-                    id: manifest.id().to_owned(),
-                    code: error.code,
-                    reason: error.message,
-                }),
-            },
-            Err(error) => {
-                let id = name.to_owned();
-                logger.log(
-                    LogLevel::Error,
-                    "packages",
-                    None,
-                    Some(error.code),
-                    &format!("{id}: {}", error.message),
-                );
-                report.rejected.push(Rejection {
-                    id,
-                    code: error.code,
-                    reason: error.message,
-                });
-            }
-        }
-    }
-
-    let resolution = resolve(
-        &candidates,
-        &Version::parse(VERSION).unwrap_or(Version::new(0, 0, 0)),
-    );
-    report
-        .rejected
-        .extend(resolution.rejections.iter().cloned());
-    for rejection in &resolution.rejections {
-        logger.log(
-            LogLevel::Warn,
-            "packages",
-            Some(&rejection.id),
-            Some(rejection.code),
-            &rejection.reason,
-        );
-    }
-
-    for id in &resolution.order {
-        let Some(selected) = resolution.selected.get(id) else {
-            continue;
-        };
-        let root = selected.root.clone();
-        let Some(candidate) = candidates
-            .iter()
-            .find(|candidate| candidate.manifest.id() == id)
-        else {
-            continue;
-        };
-        if selected.kind == ModType::Native {
-            let entry = match safe_join(&root, &candidate.manifest.r#mod.entry) {
-                Ok(entry) => entry,
-                Err(error) => {
-                    report.rejected.push(Rejection {
-                        id: id.clone(),
-                        code: error.code,
-                        reason: error.message,
-                    });
-                    continue;
-                }
-            };
-            match loader.open(&entry) {
-                Err(reason) => {
-                    logger.log(
-                        LogLevel::Error,
-                        "packages",
-                        Some(id),
-                        Some(ErrorCode::Unsupported),
-                        &reason,
-                    );
-                    report.rejected.push(Rejection {
-                        id: id.clone(),
-                        code: ErrorCode::Unsupported,
-                        reason,
-                    });
-                }
-                Ok(mut plugin) => match plugin.init(api()) {
-                    Err(reason) => {
-                        logger.log(
-                            LogLevel::Error,
-                            "packages",
-                            Some(id),
-                            Some(ErrorCode::InternalError),
-                            &format!("native init failed: {reason}"),
-                        );
-                        report.rejected.push(Rejection {
-                            id: id.clone(),
-                            code: ErrorCode::InternalError,
-                            reason: format!("native init failed: {reason}"),
-                        });
-                    }
-                    Ok(()) => {
-                        let _ = session.loaded_mod(id);
-                        report.loaded.push(id.clone());
-                        logger.log(
-                            LogLevel::Info,
-                            "packages",
-                            Some(id),
-                            None,
-                            "native plugin loaded",
-                        );
-                        native.push(LoadedNative {
-                            id: id.clone(),
-                            plugin,
-                        });
-                    }
-                },
-            }
-            continue;
-        }
-        let entry = candidate.manifest.r#mod.entry.clone();
-        match scripts.load(
-            id,
-            &root,
-            &entry,
-            mod_permissions(&candidate.manifest),
-            LuaLimits::from_config(&config.lua),
-        ) {
-            Ok(()) => {
-                let _ = session.loaded_mod(id);
-                report.loaded.push(id.clone());
-                logger.log(LogLevel::Info, "packages", Some(id), None, "loaded");
-            }
-            Err(error) => {
-                let _ = session.startup_error(&format!("{id}: {error}"));
-                logger.log(
-                    LogLevel::Error,
-                    "packages",
-                    Some(id),
-                    Some(error.code),
-                    &error.message,
-                );
-                report.rejected.push(Rejection {
-                    id: id.clone(),
-                    code: error.code,
-                    reason: error.message,
-                });
-            }
-        }
-    }
-}
-
 /// Start the runtime from the DLL path. Called on a thread that is not the
 /// game thread; blocking here is fine and expected.
 pub fn start_from_dll(dll: &Path) {
@@ -956,405 +941,4 @@ fn host_build_info(layout: &Layout, host: &HostBuild) -> BuildInfo {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use larphook_host::MockHost;
-    use tempfile::tempdir;
-
-    fn build_info() -> BuildInfo {
-        BuildInfo {
-            release: "v1.3.1-amd-rc.4".to_owned(),
-            architecture: "x86_64".to_owned(),
-            executable_sha256: "ab".repeat(32),
-            executable_size: 10,
-            larphook_version: VERSION.to_owned(),
-            adapter_version: VERSION.to_owned(),
-            capabilities: CapabilitySet::framework(),
-        }
-    }
-
-    fn mock_host() -> Arc<MockHost> {
-        let host = Arc::new(MockHost::new(build_info()));
-        host.transition(LifecycleState::Initialising).unwrap();
-        host.transition(LifecycleState::HostReady).unwrap();
-        host
-    }
-
-    fn manifest_for(release: &str, architecture: &str) -> CompatibilityManifest {
-        CompatibilityManifest::parse(&format!(
-            "schema_version = 1\n[build]\nrelease = \"{release}\"\narchitecture = \"{architecture}\"\nadapter_version = \"{VERSION}\"\n[capabilities]\nlua = true\n"
-        ))
-        .unwrap()
-    }
-
-    #[test]
-    fn host_build_info_uses_the_release_the_host_supplies() {
-        let dir = tempdir().unwrap();
-        let layout = Layout::new(dir.path());
-        let build = host_build_info(&layout, &HostBuild::new("v1.3.1-amd-rc.4", "x86_64"));
-        assert_eq!(build.release, "v1.3.1-amd-rc.4");
-        assert_eq!(build.architecture, "x86_64");
-        let report = manifest_for("v1.3.1-amd-rc.4", "x86_64").check(&build);
-        assert_eq!(report.status, CompatibilityStatus::Verified);
-        assert!(report.capabilities.has("lua"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn host_build_reads_the_release_from_the_executable() {
-        let source = std::path::Path::new("C:\\Windows\\System32\\notepad.exe");
-        if !source.is_file() {
-            return;
-        }
-        let dir = tempdir().unwrap();
-        let layout = Layout::new(dir.path());
-        std::fs::create_dir_all(layout.root().join("bin")).unwrap();
-        std::fs::copy(source, layout.root().join("bin").join("larp.exe")).unwrap();
-        let host = host_build(&layout);
-        assert!(!host.is_empty(), "the copy has a version resource");
-        let build = host_build_info(&layout, &host);
-        assert_ne!(build.release, "unknown");
-        assert!(!build.executable_sha256.is_empty());
-        println!("host_build release {}", build.release);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn host_build_stays_unknown_without_an_executable() {
-        let dir = tempdir().unwrap();
-        let layout = Layout::new(dir.path());
-        assert!(host_build(&layout).is_empty());
-    }
-
-    #[test]
-    fn host_build_info_reports_unknown_when_the_host_supplies_nothing() {
-        let dir = tempdir().unwrap();
-        let layout = Layout::new(dir.path());
-        let build = host_build_info(&layout, &HostBuild::default());
-        assert_eq!(build.release, "unknown");
-        assert_eq!(build.architecture, std::env::consts::ARCH);
-        let report = manifest_for("v1.3.1-amd-rc.4", std::env::consts::ARCH).check(&build);
-        assert_eq!(report.status, CompatibilityStatus::Incompatible);
-        for name in larphook_core::capabilities::GAME_CAPABILITIES {
-            assert!(!report.capabilities.has(name), "{name} must stay off");
-        }
-    }
-
-    fn layout_with_mod(dir: &tempfile::TempDir, id: &str, main: &str) -> Layout {
-        let layout = Layout::new(dir.path());
-        layout.ensure_dirs().unwrap();
-        let package = layout.packages_dir().join(id);
-        std::fs::create_dir_all(&package).unwrap();
-        let manifest = format!(
-            r#"
-schema_version = 1
-[mod]
-id = "{id}"
-name = "{id}"
-version = "1.0.0"
-type = "lua"
-entry = "main.lua"
-[compatibility]
-larphook = ">=0.1.0, <1.0.0"
-"#
-        );
-        std::fs::write(package.join("mod.toml"), manifest).unwrap();
-        std::fs::write(package.join("main.lua"), main).unwrap();
-        layout
-    }
-
-    #[test]
-    fn startup_loads_a_valid_package_and_writes_a_session() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(&dir, "example.hud", "Larp.Log.info('loaded')");
-        let Startup::Running(mut runtime) =
-            Runtime::start(layout.clone(), mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!("expected a running runtime");
-        };
-        assert_eq!(runtime.report().loaded, ["example.hud"]);
-        assert!(runtime.report().rejected.is_empty());
-        runtime.tick(0);
-        runtime.shutdown();
-
-        let logger = std::fs::read_to_string(layout.log_path()).unwrap();
-        assert!(logger.contains("LarpHook 0.2.0 starting"), "{logger}");
-        assert!(
-            logger.contains("[packages] [example.hud] loaded"),
-            "{logger}"
-        );
-        assert!(logger.contains("[lua] [example.hud] loaded"), "{logger}");
-        let session = larphook_diagnostics::read_session(&layout.session_path()).unwrap();
-        assert!(session.clean_shutdown);
-        assert_eq!(session.loaded_mods, ["example.hud"]);
-    }
-
-    #[test]
-    fn a_broken_package_does_not_stop_a_valid_one() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(&dir, "example.good", "Larp.Log.info('good')");
-        let broken = layout.packages_dir().join("example.broken");
-        std::fs::create_dir_all(&broken).unwrap();
-        std::fs::write(broken.join("mod.toml"), "this is not toml").unwrap();
-        let Startup::Running(runtime) =
-            Runtime::start(layout, mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(runtime.report().loaded, ["example.good"]);
-        assert!(
-            runtime
-                .report()
-                .rejected
-                .iter()
-                .any(|r| r.id == "example.broken")
-        );
-        runtime.shutdown();
-    }
-
-    #[test]
-    fn safe_mode_loads_no_packages() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(&dir, "example.hud", "Larp.Log.info('loaded')");
-        let Startup::Running(runtime) =
-            Runtime::start(layout, mock_host(), StartOptions { safe_mode: true }).unwrap()
-        else {
-            panic!()
-        };
-        assert!(runtime.report().loaded.is_empty());
-        runtime.shutdown();
-    }
-
-    #[test]
-    fn disabled_framework_starts_nothing() {
-        let dir = tempdir().unwrap();
-        let layout = Layout::new(dir.path());
-        layout.ensure_dirs().unwrap();
-        let config = Config {
-            framework: larphook_core::config::FrameworkConfig {
-                enabled: false,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        config.save_atomic(&layout.config_path()).unwrap();
-        let startup = Runtime::start(layout, mock_host(), StartOptions::default()).unwrap();
-        assert!(matches!(startup, Startup::Disabled));
-    }
-
-    #[test]
-    fn an_unclean_previous_session_is_reported() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(&dir, "example.hud", "Larp.Log.info('loaded')");
-        layout.ensure_dirs().unwrap();
-        // Simulate a crash: session present, clean_shutdown false.
-        let (mut tracker, _) =
-            SessionTracker::begin(layout.session_path(), VERSION, "v1.3.1-amd-rc.4:ab").unwrap();
-        tracker.stage("packages").unwrap();
-        tracker.loaded_mod("example.hud").unwrap();
-        let Startup::Running(runtime) =
-            Runtime::start(layout, mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!()
-        };
-        assert!(runtime.report().recovered.is_some());
-        runtime.shutdown();
-    }
-
-    #[test]
-    fn a_mod_with_repeated_timer_errors_is_quarantined() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(
-            &dir,
-            "example.bad",
-            "Larp.Timer.every(1, function() error('boom') end)",
-        );
-        let mut config = Config::default();
-        config.lua.error_quarantine_threshold = 2;
-        layout.ensure_dirs().unwrap();
-        config.save_atomic(&layout.config_path()).unwrap();
-        let Startup::Running(mut runtime) =
-            Runtime::start(layout, mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(runtime.report().loaded, ["example.bad"]);
-        runtime.tick(1);
-        runtime.tick(2);
-        assert!(
-            runtime.report().loaded.is_empty(),
-            "the mod must be quarantined"
-        );
-        runtime.shutdown();
-    }
-
-    #[test]
-    fn a_mod_can_subscribe_to_framework_ready() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(
-            &dir,
-            "example.ready",
-            r#"
-            Larp.Events.on("framework.ready", function(payload)
-                Larp.Log.info("ready " .. tostring(payload.version))
-            end)
-            "#,
-        );
-        let Startup::Running(mut runtime) =
-            Runtime::start(layout.clone(), mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!()
-        };
-        runtime.tick(0);
-        runtime.shutdown();
-        let text = std::fs::read_to_string(layout.log_path()).unwrap();
-        assert!(text.contains("ready 0.2.0"), "{text}");
-    }
-
-    #[test]
-    fn native_packages_are_rejected_honestly() {
-        let dir = tempdir().unwrap();
-        let layout = Layout::new(dir.path());
-        layout.ensure_dirs().unwrap();
-        let package = layout.packages_dir().join("example.native");
-        std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(
-            package.join("mod.toml"),
-            r#"
-schema_version = 1
-[mod]
-id = "example.native"
-name = "Native"
-version = "1.0.0"
-type = "native"
-entry = "plugin.dll"
-"#,
-        )
-        .unwrap();
-        std::fs::write(package.join("plugin.dll"), "MZ").unwrap();
-        let config = Config {
-            security: larphook_core::config::SecurityConfig {
-                allow_native_packages: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        config.save_atomic(&layout.config_path()).unwrap();
-        let Startup::Running(runtime) =
-            Runtime::start(layout, mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!()
-        };
-        assert!(runtime.report().loaded.is_empty());
-        assert!(
-            runtime
-                .report()
-                .rejected
-                .iter()
-                .any(|r| r.id == "example.native" && r.code == ErrorCode::Unsupported)
-        );
-        runtime.shutdown();
-    }
-
-    #[test]
-    fn a_reload_changes_behaviour_and_keeps_one_script() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(&dir, "example.reload", "Larp.Log.info('one')");
-        let Startup::Running(mut runtime) =
-            Runtime::start(layout.clone(), mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!()
-        };
-        std::fs::write(
-            layout.packages_dir().join("example.reload/main.lua"),
-            "Larp.Log.info('two')",
-        )
-        .unwrap();
-        runtime.reload("example.reload").unwrap();
-        std::fs::write(
-            layout.packages_dir().join("example.reload/main.lua"),
-            "this is not lua",
-        )
-        .unwrap();
-        assert!(runtime.reload("example.reload").is_err());
-        assert_eq!(runtime.report().loaded, ["example.reload"]);
-        runtime.shutdown();
-        let text = std::fs::read_to_string(layout.log_path()).unwrap();
-        assert!(
-            text.contains("two"),
-            "the successful reload must have run: {text}"
-        );
-        assert!(
-            text.contains("syntax error"),
-            "the failed reload must be logged: {text}"
-        );
-    }
-
-    #[test]
-    fn development_mode_reload_marker_triggers_a_reload() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(&dir, "example.reload", "");
-        let mut config = Config::default();
-        config.framework.development_mode = true;
-        layout.ensure_dirs().unwrap();
-        config.save_atomic(&layout.config_path()).unwrap();
-        let Startup::Running(mut runtime) =
-            Runtime::start(layout.clone(), mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!()
-        };
-        std::fs::write(
-            layout.packages_dir().join("example.reload/main.lua"),
-            "Larp.Log.info('reloaded from marker')",
-        )
-        .unwrap();
-        std::fs::write(layout.packages_dir().join(".reload-example.reload"), "").unwrap();
-        std::thread::sleep(Duration::from_millis(260));
-        runtime.tick(10);
-        assert!(
-            !layout
-                .packages_dir()
-                .join(".reload-example.reload")
-                .exists()
-        );
-        runtime.shutdown();
-        let text = std::fs::read_to_string(layout.log_path()).unwrap();
-        assert!(text.contains("reloaded from marker"), "{text}");
-    }
-
-    #[test]
-    fn the_native_abi_reports_this_build() {
-        // The ABI state is process-wide and set by `Runtime::start`, so start a
-        // runtime here instead of depending on another test having done it.
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(&dir, "example.abi", "");
-        let Startup::Running(runtime) =
-            Runtime::start(layout, mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!("expected a running runtime");
-        };
-        let api = api();
-        assert!(api.is_compatible());
-        assert!(api.capability(c"lua"));
-        assert!(!api.capability(c"player.position"));
-        let version = api.version.expect("version function");
-        // SAFETY: the host returns a static NUL-terminated string.
-        let text = unsafe { std::ffi::CStr::from_ptr(version()) };
-        assert_eq!(text.to_str().unwrap(), VERSION);
-        runtime.shutdown();
-    }
-
-    #[test]
-    fn world_transitions_and_game_commands_are_refused_without_a_host() {
-        let dir = tempdir().unwrap();
-        let layout = layout_with_mod(&dir, "example.hud", "");
-        let Startup::Running(runtime) =
-            Runtime::start(layout, mock_host(), StartOptions::default()).unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(runtime.lifecycle(), LifecycleState::HostReady);
-        assert!(!runtime.report().capabilities.has("player.position"));
-        runtime.shutdown();
-    }
-}
+mod tests;
