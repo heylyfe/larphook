@@ -122,22 +122,26 @@ restricted; writes are atomic. Use it for small settings, not for large caches.
 
 ## Reload during development
 
+Hot reload is off by default. Turn it on in `Larp/mods/LarpHook/compatibility.toml`:
+
 ```toml
-[framework]
-development_mode = true
+hot_reload = true
 ```
 
-Then either call `Runtime::reload(id)` from the runtime API or run:
+It is off by default because a reload restarts the mod, which can drop what it
+was doing. Keep it off for normal play. Then either call `Runtime::reload(id)`
+from the runtime API or run:
 
 ```powershell
 larphook-cli --root C:\Larp mods reload example.performance-hud
 ```
 
 The runtime watches `packages/` with a real file watcher, so the usual way is
-to save the file. That mod reloads after the folder has been quiet for 150 ms,
+to save the file. That mod reloads after the folder has been quiet for 300 ms,
 so a burst of writes is one reload. A broken edit leaves the working version
-running. A deleted package folder unloads its mod; a native plugin stays loaded
-until the game restarts.
+running, and the same broken files are not tried again until they change. A
+deleted package folder unloads its mod; a native plugin stays loaded until the
+game restarts.
 
 The watcher also covers each Lua mod's `config.toml`, so `Larp.Config` changes
 take effect without a restart. The check reads the file and compares the bytes;
@@ -147,8 +151,22 @@ save fixes it with one more reload.
 
 When the platform cannot watch files, the runtime keeps the old fallback: a
 `.reload-<id>` marker written by `larphook-cli mods reload` is polled every
-250 ms. Outside development mode, nothing is watched; a new `config.toml` is
+250 ms. With `hot_reload = false`, nothing is watched; a new `config.toml` is
 read at the next start.
+
+## Log rotation
+
+`compatibility.toml` sets the log cap and the file count:
+
+```toml
+[logging]
+max_file_size_mb = 4
+retained_files = 3
+```
+
+The log becomes `larphook.log.1` at the cap, and the oldest file is dropped, so
+at most four files stay. `larphook-cli logs --root C:\Larp --tail 50` prints the
+last lines and the older file paths; `larphook-cli doctor` shows the size.
 
 ## Signing your package
 
