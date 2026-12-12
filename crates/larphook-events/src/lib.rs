@@ -7,7 +7,7 @@
 //! - A re-entrant dispatch is queued, never run inline, so ordering stays flat.
 //! - The pending queue is bounded; overflow is reported, not ignored.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -71,7 +71,6 @@ impl SubscriptionHandle {
 }
 
 struct Subscriber {
-    handle: SubscriptionHandle,
     owner: String,
     event: String,
     callback: EventCallback,
@@ -99,11 +98,17 @@ pub struct DispatchReport {
 
 struct Inner {
     subscribers: BTreeMap<u64, Subscriber>,
+    /// Subscription ids per event name, so a dispatch does not scan every
+    /// subscriber of every other event.
+    by_event: HashMap<String, Vec<u64>>,
     next_handle: u64,
     dispatching: bool,
     pending: VecDeque<Event>,
     capacity: usize,
     dropped: u64,
+    /// The snapshot buffer `deliver` reuses, so a steady dispatch stream does
+    /// not allocate once the buffer has grown to the busiest event.
+    targets: Option<Vec<(u64, EventCallback)>>,
 }
 
 /// The event bus. Cheap to share through `Arc`.
@@ -118,11 +123,13 @@ impl EventBus {
         Self {
             inner: Mutex::new(Inner {
                 subscribers: BTreeMap::new(),
+                by_event: HashMap::new(),
                 next_handle: 1,
                 dispatching: false,
                 pending: VecDeque::new(),
                 capacity: queue_capacity.clamp(1, 4096),
                 dropped: 0,
+                targets: None,
             }),
             dispatching: AtomicBool::new(false),
         }
@@ -147,7 +154,6 @@ impl EventBus {
         inner.subscribers.insert(
             handle.0,
             Subscriber {
-                handle,
                 owner: owner.to_owned(),
                 event: event.to_owned(),
                 callback,
@@ -156,34 +162,59 @@ impl EventBus {
                 total_nanos: 0,
             },
         );
+        inner
+            .by_event
+            .entry(event.to_owned())
+            .or_default()
+            .push(handle.0);
         Ok(handle)
     }
 
     pub fn unsubscribe(&self, handle: SubscriptionHandle) -> bool {
-        self.inner
-            .lock()
-            .expect("event lock")
-            .subscribers
-            .remove(&handle.0)
-            .is_some()
+        let mut inner = self.inner.lock().expect("event lock");
+        let Some(sub) = inner.subscribers.remove(&handle.0) else {
+            return false;
+        };
+        let mut empty = false;
+        if let Some(list) = inner.by_event.get_mut(&sub.event) {
+            list.retain(|id| *id != handle.0);
+            empty = list.is_empty();
+        }
+        if empty {
+            inner.by_event.remove(&sub.event);
+        }
+        true
     }
 
     /// Remove every subscription of a mod. Called when a mod unloads.
     pub fn unsubscribe_owner(&self, owner: &str) -> usize {
         let mut inner = self.inner.lock().expect("event lock");
         let before = inner.subscribers.len();
-        inner.subscribers.retain(|_, sub| sub.owner != owner);
+        let mut removed: Vec<(String, u64)> = Vec::new();
+        inner.subscribers.retain(|id, sub| {
+            let keep = sub.owner != owner;
+            if !keep {
+                removed.push((sub.event.clone(), *id));
+            }
+            keep
+        });
+        for (event, handle) in removed {
+            let mut empty = false;
+            if let Some(list) = inner.by_event.get_mut(&event) {
+                list.retain(|id| *id != handle);
+                empty = list.is_empty();
+            }
+            if empty {
+                inner.by_event.remove(&event);
+            }
+        }
         before - inner.subscribers.len()
     }
 
     pub fn subscriber_count(&self, event: Option<&str>) -> usize {
         let inner = self.inner.lock().expect("event lock");
         match event {
-            Some(name) => inner
-                .subscribers
-                .values()
-                .filter(|s| s.event == name)
-                .count(),
+            Some(name) => inner.by_event.get(name).map_or(0, Vec::len),
             None => inner.subscribers.len(),
         }
     }
@@ -255,23 +286,32 @@ impl EventBus {
     }
 
     fn deliver(&self, event: &Event) -> DispatchReport {
-        let targets: Vec<(u64, EventCallback)> = {
-            let inner = self.inner.lock().expect("event lock");
-            inner
-                .subscribers
-                .values()
-                .filter(|sub| sub.event == event.name.as_ref())
-                .map(|sub| (sub.handle.0, Arc::clone(&sub.callback)))
-                .collect()
+        // Snapshot the callbacks for this event name only, then release the
+        // lock before any callback runs. The buffer is kept in `Inner` for the
+        // next dispatch, so the steady state does not allocate.
+        let mut targets = {
+            let mut guard = self.inner.lock().expect("event lock");
+            let inner = &mut *guard;
+            let mut targets = inner.targets.take().unwrap_or_default();
+            targets.clear();
+            if let Some(handles) = inner.by_event.get(event.name.as_ref()) {
+                targets.reserve(handles.len());
+                for handle in handles {
+                    if let Some(sub) = inner.subscribers.get(handle) {
+                        targets.push((*handle, Arc::clone(&sub.callback)));
+                    }
+                }
+            }
+            targets
         };
         let mut report = DispatchReport::default();
-        for (handle, callback) in targets {
+        for (handle, callback) in &targets {
             let started = Instant::now();
             let outcome = catch_unwind(AssertUnwindSafe(|| callback(event)));
             let elapsed = started.elapsed();
             let failed = !matches!(outcome, Ok(Ok(())));
             let mut inner = self.inner.lock().expect("event lock");
-            if let Some(sub) = inner.subscribers.get_mut(&handle) {
+            if let Some(sub) = inner.subscribers.get_mut(handle) {
                 sub.calls += 1;
                 sub.errors += u64::from(failed);
                 sub.total_nanos = sub.total_nanos.saturating_add(elapsed.as_nanos() as u64);
@@ -282,6 +322,8 @@ impl EventBus {
                 report.delivered += 1;
             }
         }
+        targets.clear();
+        self.inner.lock().expect("event lock").targets = Some(targets);
         report
     }
 
@@ -471,6 +513,37 @@ mod tests {
             .subscribe(names::FRAME_UPDATE, "../evil", Arc::new(|_| Ok(())))
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::ManifestInvalid);
+    }
+
+    #[test]
+    fn the_event_index_follows_unsubscribe_and_owner_cleanup() {
+        let bus = bus();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let handle = bus
+            .subscribe(
+                names::FRAME_UPDATE,
+                "example.a",
+                Arc::new(move |_| {
+                    counter.fetch_add(1, AtomicOrdering::SeqCst);
+                    Ok(())
+                }),
+            )
+            .unwrap();
+        bus.subscribe(names::FRAME_UPDATE, "example.b", Arc::new(|_| Ok(())))
+            .unwrap();
+        assert!(bus.unsubscribe(handle));
+        let report = bus.dispatch(Event::new(names::FRAME_UPDATE)).unwrap();
+        assert_eq!(report.delivered, 1);
+        assert_eq!(calls.load(AtomicOrdering::SeqCst), 0);
+        assert_eq!(bus.unsubscribe_owner("example.b"), 1);
+        assert_eq!(bus.subscriber_count(Some(names::FRAME_UPDATE)), 0);
+        assert_eq!(
+            bus.dispatch(Event::new(names::FRAME_UPDATE))
+                .unwrap()
+                .delivered,
+            0
+        );
     }
 
     #[test]
