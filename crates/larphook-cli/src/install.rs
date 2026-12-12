@@ -97,6 +97,27 @@ fn describe(
             SignaturePolicy::Require => "require",
         }
     );
+    if let Some(hint) = fix_hint(state) {
+        println!("  fix          {hint}");
+    }
+}
+
+/// The one command that fixes a signature the policy will not accept, for the
+/// player to copy. The fingerprint says which key is missing.
+fn fix_hint(state: &SignatureState) -> Option<String> {
+    match state {
+        SignatureState::Untrusted { key_id } => Some(format!(
+            "larphook-cli trust add <public-key-file>    (this key is {key_id})"
+        )),
+        SignatureState::Missing => Some(
+            "larphook-cli mods sign <package> --key <private-key>    (the package has no signature)"
+                .to_owned(),
+        ),
+        SignatureState::Invalid { .. } => Some(
+            "ask the author for the package again: the signature does not match".to_owned(),
+        ),
+        SignatureState::Trusted { .. } => None,
+    }
 }
 
 /// Ask one yes or no question. No answer, an empty line and anything else that
@@ -176,7 +197,11 @@ pub fn install(options: InstallOptions) -> Result<(), String> {
     if policy != SignaturePolicy::Off && !state.is_trusted() && !options.yes {
         describe(&manifest, &state, policy, info.files, info.total_bytes);
         if !ask()? {
-            return Err(format!("not installed: {}.", state.describe()));
+            let hint = fix_hint(&state).unwrap_or_default();
+            return Err(format!(
+                "not installed: {}. To fix: {hint}",
+                state.describe()
+            ));
         }
     }
     manifest

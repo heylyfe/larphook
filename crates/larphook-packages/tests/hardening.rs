@@ -297,6 +297,7 @@ fn an_oversized_trust_store_is_refused() {
                 key_id: format!("{index:016x}"),
                 public_key: "00".repeat(32),
                 label: String::new(),
+                added: String::new(),
             })
             .collect(),
     };
@@ -312,6 +313,7 @@ fn a_trust_store_with_a_bad_key_is_refused() {
             key_id: "abcd".to_owned(),
             public_key: "xyz".to_owned(),
             label: String::new(),
+            added: String::new(),
         }],
     };
     let error = TrustStore::parse(&store.to_toml().unwrap()).unwrap_err();

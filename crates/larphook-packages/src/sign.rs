@@ -480,11 +480,20 @@ impl VerifyingKey {
     }
 
     pub fn load_file(path: &Path) -> LarpResult<Self> {
+        Self::load_file_with_label(path).map(|(key, _)| key)
+    }
+
+    /// Read a public key file and the label it carries, if any.
+    pub fn load_file_with_label(path: &Path) -> LarpResult<(Self, String)> {
         let text = fs::read_to_string(path).map_err(LarpError::io(format!(
             "could not read the public key {}",
             path.display()
         )))?;
-        Self::from_public_file(&text)
+        let key = Self::from_public_file(&text)?;
+        let label = toml::from_str::<PublicKeyFile>(&text)
+            .map(|file| file.label)
+            .unwrap_or_default();
+        Ok((key, label))
     }
 }
 
@@ -545,6 +554,9 @@ pub struct TrustedKey {
     pub public_key: String,
     #[serde(default)]
     pub label: String,
+    /// The day the key was added, as `YYYY-MM-DD`. Empty in an older store.
+    #[serde(default)]
+    pub added: String,
 }
 
 impl TrustStore {
@@ -632,6 +644,8 @@ impl TrustStore {
             .map_err(|error| LarpError::new(ErrorCode::InternalError, error.to_string()))
     }
 
+    /// Write the store. The text goes to a temporary file next to it and is
+    /// then moved into place, so a crash cannot leave half a store behind.
     pub fn save(&self, path: &Path) -> LarpResult<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(LarpError::io(format!(
@@ -639,8 +653,14 @@ impl TrustStore {
                 parent.display()
             )))?;
         }
-        fs::write(path, self.to_toml()?)
-            .map_err(LarpError::io(format!("could not write {}", path.display())))
+        let text = self.to_toml()?;
+        let temp = path.with_file_name(format!("{TRUST_STORE_FILE}.new-{}", std::process::id()));
+        fs::write(&temp, text)
+            .map_err(LarpError::io(format!("could not write {}", temp.display())))?;
+        fs::rename(&temp, path).map_err(|error| {
+            let _ = fs::remove_file(&temp);
+            LarpError::io(format!("could not replace {}", path.display()))(error)
+        })
     }
 
     /// True when both the id and the key bytes match a trusted entry. The
@@ -656,8 +676,9 @@ impl TrustStore {
         self.contains(key.key_id(), &key.public_key_hex())
     }
 
-    /// Add a key. Returns false when it was already there.
-    pub fn add(&mut self, key: &VerifyingKey, label: &str) -> bool {
+    /// Add a key, remembering the day it was added. Returns false when it was
+    /// already there.
+    pub fn add(&mut self, key: &VerifyingKey, label: &str, added: &str) -> bool {
         if self.trusts(key) {
             return false;
         }
@@ -665,6 +686,7 @@ impl TrustStore {
             key_id: key.key_id().to_owned(),
             public_key: key.public_key_hex(),
             label: label.to_owned(),
+            added: added.to_owned(),
         });
         self.keys
             .sort_by(|left, right| left.key_id.cmp(&right.key_id));

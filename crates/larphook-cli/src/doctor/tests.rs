@@ -85,7 +85,7 @@ fn good_install(name: &str) -> Install {
     let key = SigningKey::generate();
     sign_folder(&larphook.join("packages/good"), &key).unwrap();
     let mut trust = TrustStore::default();
-    trust.add(&key.verifying_key(), "test author");
+    trust.add(&key.verifying_key(), "test author", "");
     trust.save(&larphook.join("trusted-keys.toml")).unwrap();
     Install { root, key }
 }

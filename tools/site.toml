@@ -56,6 +56,10 @@ name = "Install and remove"
 detail = "larphook-cli install puts a package in one step, after the checks ls shows; uninstall removes the mod folder and its storage folder."
 
 [[works]]
+name = "Trust a key"
+detail = "larphook-cli trust list shows each trusted key and its fingerprint; trust add takes a key file or hex text, and trust remove names the mods that key signs."
+
+[[works]]
 name = "Diagnostics"
 detail = "Larp.Diagnostics and the log show counts, and one line for each problem."
 

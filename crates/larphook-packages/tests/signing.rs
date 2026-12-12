@@ -20,7 +20,7 @@ fn package(root: &Path) {
 
 fn trusted_store(key: &SigningKey) -> TrustStore {
     let mut store = TrustStore::default();
-    assert!(store.add(&key.verifying_key(), "test"));
+    assert!(store.add(&key.verifying_key(), "test", ""));
     store
 }
 
@@ -183,8 +183,8 @@ fn the_trust_store_round_trips_and_refuses_a_spoofed_id() {
     let path = dir.path().join("trusted-keys.toml");
     let key = SigningKey::generate();
     let mut store = TrustStore::default();
-    assert!(store.add(&key.verifying_key(), "author"));
-    assert!(!store.add(&key.verifying_key(), "again"));
+    assert!(store.add(&key.verifying_key(), "author", ""));
+    assert!(!store.add(&key.verifying_key(), "again", ""));
     store.save(&path).unwrap();
     let (mut loaded, problem) = TrustStore::load(&path);
     assert!(problem.is_none());
