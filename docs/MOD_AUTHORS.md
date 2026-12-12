@@ -116,7 +116,17 @@ the new version starts on a reload.
 ## Test a mod
 
 1. Start with a sample. `samples/settings-menu`, `samples/event-loop` and
-   `samples/asset-permission` each show one thing and unload cleanly.
+   `samples/asset-permission` each show one thing and unload cleanly. To make
+   your own without typing the boilerplate:
+
+   ```text
+   larphook-cli new example.hud --dir path/to/mods
+   ```
+
+   It writes `mod.toml`, `main.lua` (one event handler, one timer, a clean
+   unload) and a `README.md` with a tests note. It refuses a taken id, an
+   invalid id and a folder that already holds files, and it never overwrites a
+   file. `mods pack` and `mods sign` work on it as it is.
 2. Check the package without the game:
 
    ```text

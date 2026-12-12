@@ -109,8 +109,8 @@
 ### Changed
 
 - Event dispatch uses a per-event index and a reused snapshot buffer instead
-  of scanning every subscriber and allocating on each dispatch. Storage creates
-  a mod's data folder once at load, not on every `set`. The API is unchanged.
+  of scanning every subscriber and allocating on each dispatch. The API is
+  unchanged.
 - The workspace version is now 0.3.0.
 - Hot reload is now controlled by `hot_reload` in `compatibility.toml` instead
   of `framework.development_mode`, so one file decides it and the default is
