@@ -9,6 +9,7 @@ Target: LarpCity `v1.3.1-amd-rc.4`, commit
 |---|---|---|
 | Load through `mods\` loader | Implemented, awaiting full hardware validation | Windows x64 build links; the DLL loaded in `larp.exe` once, then the run was stopped (no clean exit) |
 | Config, migration, quarantine | Implemented and automatically tested | Unit tests |
+| Package signing and trust | Implemented and automatically tested | Ed25519 block, trust store and `off`/`warn`/`require` policy tests |
 | Rotating log | Implemented and automatically tested | Unit tests |
 | Session record and recovery report | Implemented and automatically tested | Unit tests |
 | Event bus | Implemented and automatically tested | Unit tests |
@@ -28,7 +29,6 @@ Target: LarpCity `v1.3.1-amd-rc.4`, commit
 | Input hooks | Blocked by upstream | No input interface |
 | Network access | Not implemented | Refused by design |
 | File watcher | Implemented and automatically tested | `notify` watcher, 150 ms debounce, unload on delete; marker polling is the fallback |
-| Package signing and trust | Implemented and automatically tested | Ed25519 `signature.toml`, `trusted-keys.toml`, `off`/`warn`/`require` policy |
 
 ## Compatibility scenarios
 

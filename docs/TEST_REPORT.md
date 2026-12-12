@@ -41,12 +41,13 @@ three policies, the trust store and a signed archive; runtime tests show
 `require` refusing an unsigned or changed package, `warn` loading it with one
 log line, `off` skipping the check, and a trusted signed package still running
 its Lua. Watcher tests change a file, write a burst and delete a package
-folder. Audio and prompt tests check the recording null backends: a call with
-the permission or capability off is refused, a call with the permission on
-records the exact request, an escaping name is refused, a prompt can be listed,
-activated, removed and is removed when the mod unloads. One Windows-only test
-loads the example DLL with the real `LoadLibraryW` loader. It ran on Windows x64
-and is skipped when `LARPHOOK_TEST_NATIVE_DLL` is unset.
+folder. Audio and prompt tests
+check the recording null backends: a call with the permission or capability
+off is refused, a call with the permission on records the exact request, an
+escaping name is refused, a prompt can be listed, activated, removed and is
+removed when the mod unloads. One Windows-only test loads
+the example DLL with the real `LoadLibraryW` loader. It ran on Windows x64 and
+is skipped when `LARPHOOK_TEST_NATIVE_DLL` is unset.
 
 ## Checks run
 
