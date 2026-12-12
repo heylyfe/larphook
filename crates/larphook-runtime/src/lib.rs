@@ -11,7 +11,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use larphook_core::buildinfo::{
-    BuildInfo, CompatibilityManifest, CompatibilityStatus, SignaturePolicy,
+    BuildInfo, CompatibilityManifest, CompatibilityStatus, ExeHashDecision, SignaturePolicy,
+    check_executable,
 };
 use larphook_core::capabilities::CapabilitySet;
 use larphook_core::config::Config;
@@ -22,9 +23,7 @@ use larphook_core::paths::Layout;
 use larphook_diagnostics::{SessionRecord, SessionTracker};
 use larphook_events::{Event, EventBus, names};
 #[cfg_attr(windows, allow(unused_imports))]
-use larphook_host::{
-    DetachedHost, GameHost, HostBuild, NativePlugin, NativePluginLoader, UnsupportedLoader,
-};
+use larphook_host::{DetachedHost, GameHost, HostBuild, NativePluginLoader, UnsupportedLoader};
 use larphook_lua::{LuaLimits, ScriptHost};
 use larphook_packages::{ModManifest, Rejection, TrustStore};
 use larphook_scheduler::{Scheduler, SchedulerLimits};
@@ -155,7 +154,7 @@ pub struct Runtime {
 
 struct LoadedNative {
     id: String,
-    plugin: Box<dyn NativePlugin>,
+    plugin: larphook_host::GuardedPlugin,
 }
 
 pub enum Startup {
@@ -228,6 +227,14 @@ impl Runtime {
             return Ok(Startup::Disabled);
         }
 
+        // `compatibility.toml` decides the executable hash pin, the signature
+        // policy and the build check. The hash check runs before any package
+        // is touched, so `require` refuses before anything is loaded.
+        let compatibility_manifest = load_compatibility(&layout, &build, &logger)?;
+        if let Some(manifest) = &compatibility_manifest {
+            apply_exe_hash(&layout, manifest, &logger)?;
+        }
+
         let (mut session, previous) = SessionTracker::begin(
             layout.session_path(),
             VERSION,
@@ -259,7 +266,7 @@ impl Runtime {
         // Policy for signed packages. `compatibility.toml` decides; without one
         // the default is `warn`, so nothing is refused by surprise.
         let mut signature_policy = SignaturePolicy::default();
-        if let Some(manifest) = load_compatibility(&layout, &build, &logger)? {
+        if let Some(manifest) = &compatibility_manifest {
             signature_policy = manifest.signature;
             if signature_policy != SignaturePolicy::Warn {
                 logger.log(
@@ -896,11 +903,55 @@ pub fn start_from_dll(dll: &Path) {
     }
 }
 
+/// Check the pinned executable hash. `off` and an empty pin do nothing; `warn`
+/// logs one line and continues; `require` returns a clear error. A missing
+/// file only ever warns.
+fn apply_exe_hash(
+    layout: &Layout,
+    manifest: &CompatibilityManifest,
+    logger: &Logger,
+) -> LarpResult<()> {
+    let report = check_executable(
+        &layout.executable_path(),
+        &manifest.build.executable_sha256,
+        manifest.exe_hash,
+    );
+    match report.decision {
+        ExeHashDecision::Skipped => {}
+        ExeHashDecision::Match => {
+            logger.log(
+                LogLevel::Info,
+                "host",
+                None,
+                None,
+                &format!(
+                    "executable hash matches the pinned value ({} bytes)",
+                    report.size
+                ),
+            );
+        }
+        ExeHashDecision::Warn(message) => {
+            logger.log(LogLevel::Warn, "host", None, None, &message);
+        }
+        ExeHashDecision::Refuse(error) => {
+            logger.log(
+                LogLevel::Error,
+                "host",
+                None,
+                Some(error.code),
+                &error.message,
+            );
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 /// What the game executable says about itself. The version resource holds the
 /// release; an install without one keeps `unknown`.
 #[cfg(windows)]
 fn host_build(layout: &Layout) -> HostBuild {
-    let exe = layout.root().join("bin").join("larp.exe");
+    let exe = layout.executable_path();
     match larphook_win::release_string(&exe) {
         Some(release) => HostBuild::new(release, String::new()),
         None => HostBuild::default(),
@@ -913,7 +964,7 @@ fn host_build(_layout: &Layout) -> HostBuild {
 }
 
 fn host_build_info(layout: &Layout, host: &HostBuild) -> BuildInfo {
-    let exe = layout.root().join("bin").join("larp.exe");
+    let exe = layout.executable_path();
     let (hash, size) = match larphook_core::buildinfo::sha256_file(&exe) {
         Ok(hash) => {
             let size = std::fs::metadata(&exe).map(|meta| meta.len()).unwrap_or(0);
