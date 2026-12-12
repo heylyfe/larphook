@@ -1,0 +1,50 @@
+name: assemble
+
+# Temporary: assembles the `ls` command on the branch, checks it, then pushes
+# one commit and removes its own files. Never merged.
+on:
+  push:
+    branches: [freebuff/ls]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    if: "!contains(github.event.head_commit.message, '[bot-push]')"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/ls
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Assemble
+        run: |
+          set -e
+          cat .payload/ls0 .payload/ls1 .payload/ls2 .payload/ls3 > crates/larphook-cli/src/ls.rs
+          cat .payload/test0 .payload/test1 .payload/test2 > crates/larphook-cli/tests/ls.rs
+          python3 .payload/apply.py
+          git status --short
+      - name: Format and generate the pages
+        run: |
+          set -e
+          cargo fmt --all
+          cargo run -q -p larphook-lua --bin larphook-apidoc
+      - name: Check the new command
+        run: |
+          set -e
+          cargo test -q -p larphook-cli --test ls
+          cargo clippy -q -p larphook-cli --all-targets -- -D warnings
+      - name: Commit and push
+        run: |
+          set -e
+          git config user.name "larphook robot"
+          git config user.email "robot@users.noreply.github.com"
+          rm -rf .payload
+          git rm -q .github/workflows/assemble.yml
+          git add -A
+          git diff --cached --stat
+          git commit -m "Add larphook-cli ls [bot-push]"
+          git push origin HEAD:freebuff/ls
