@@ -7,13 +7,13 @@ Date: 2026-12-12. Environment: Linux x64 container (Intel Xeon Platinum 8488C,
 
 ```text
 cargo test --workspace
-249 passed, 0 failed (5 ignored benchmarks)
+253 passed, 0 failed (9 ignored benchmarks)
 ```
 
 | Crate | Tests |
 |---|---|
 | `larphook-core` | 55 |
-| `larphook-events` | 8 |
+| `larphook-events` | 9 |
 | `larphook-scheduler` | 9 |
 | `larphook-packages` | 46 |
 | `larphook-host` | 21 |
@@ -30,7 +30,8 @@ cargo test --workspace
 | `larphook-runtime` (readable refusals) | 6 |
 | `larphook-runtime` (`samples/` load, reload, unload) | 4 |
 | `larphook-runtime` (hot reload: swap, storage, refused versions) | 5 |
-| `larphook-cli` | 10 |
+| `larphook-cli` | 12 |
+| `larphook-cli` (scaffold: `new` → pack → sign → load → run → unload) | 1 |
 | C ABI layout (C, gcc) | 1 program |
 
 Coverage includes: config migration and quarantine, log rotation, event ordering
@@ -64,6 +65,12 @@ dependency and a missing entry, and assert that each sentence names the mod and
 says `To fix:`. Sample tests load each package in `samples/`, run it, reload it
 and check that the unload callback ran exactly twice: once at the reload and
 once at exit, which fails if the old script was left behind.
+Scaffold tests run the real CLI: `new` writes a mod, `mods pack` builds the
+archive, `mods keygen` and `mods sign` sign it, and the same folder then loads
+in the runtime with the null backends, runs one timer and unloads with one
+unload line. Two more CLI tests refuse an invalid id, an installed id and a
+folder with files in it, and check that an edited file is left alone. Event bus
+tests check that the per-event index follows `unsubscribe` and owner cleanup.
 Doctor tests cover a good install, a missing executable, an unsigned package
 under `warn`, a permission that `compatibility.toml` does not allow, and the
 log path, size and rotation. Audio
@@ -81,7 +88,7 @@ is skipped when `LARPHOOK_TEST_NATIVE_DLL` is unset.
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` | 249 pass |
+| `cargo test --workspace` | 253 pass |
 | `cargo test --workspace` (Windows x64, `LARPHOOK_TEST_NATIVE_DLL` set) | Pass in the Windows CI job |
 | `cargo build -p larphook-dll` (Linux cdylib) | Pass |
 | `cargo check -p larphook-win --target x86_64-pc-windows-msvc` | Pass |
@@ -110,14 +117,19 @@ x86_64-pc-windows-msvc` still stops in `mlua`'s bundled Lua C sources: no
 ## Benchmarks
 
 Release build, this container, framework only. These are not game measurements.
+The full table, with what each number includes, is in
+[docs/PERFORMANCE.md](PERFORMANCE.md).
 
 | Measurement | Result |
 |---|---|
-| Idle runtime tick (scheduler + event pump) | 149 ns |
-| Lua timer callback per tick | 520 ns |
-| Event dispatch, 100 subscribers | 12.3 µs (123 ns each) |
-| Hot reload | 286 µs |
-| Log line | 1.46 µs |
+| Idle runtime tick (scheduler + event pump) | 259 ns |
+| Script call, empty timer body | 407 ns |
+| Event dispatch, 10 listeners | 888 ns (89 ns each) |
+| Event dispatch, 100 subscribers | 9.84 µs (98 ns each) |
+| 1000 timers due in one tick | 232 µs (232 ns each) |
+| Storage set / get, one key | 72.9 µs / 6.78 µs |
+| Hot reload | 303 µs |
+| Log line | 1.29 µs |
 
 Method: `cargo test -p larphook-runtime --release --test benchmarks -- --ignored --nocapture`.
 Each figure is a mean over 100–50,000 iterations. The brief's targets for idle

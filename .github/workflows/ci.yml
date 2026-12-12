@@ -45,6 +45,8 @@ jobs:
         run: cargo test --workspace
       - name: Build DLL and CLI
         run: cargo build --workspace --release -p larphook-dll -p larphook-cli
+      - name: Release zip
+        run: pwsh tools/package.ps1 -OutDir dist
       - name: Native SDK example
         run: |
           cmake -S examples/native-example -B build-native -A x64

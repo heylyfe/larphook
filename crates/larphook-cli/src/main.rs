@@ -49,6 +49,14 @@ enum Command {
         #[arg(long, default_value_t = 50)]
         tail: usize,
     },
+    /// Write a ready Lua mod from a template. Never overwrites a file.
+    New {
+        /// The mod id, for example `com.example.hud`.
+        id: String,
+        /// The folder to create the package folder in.
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
     #[command(subcommand)]
     Mods(ModsCommand),
     #[command(subcommand)]
@@ -138,6 +146,7 @@ fn main() -> ExitCode {
         }
         Command::VerifyExecutable => verify_executable(&layout),
         Command::Logs { tail } => logs(&layout, tail),
+        Command::New { id, dir } => new_mod(&layout, &id, &dir),
         Command::Mods(command) => mods(&layout, command),
         Command::Create(command) => create(command),
         Command::ExportDiagnostics => {
@@ -539,6 +548,64 @@ fn pack_folder(folder: &Path, output: &Path) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+/// Write one file and refuse to replace an existing one.
+fn write_new(path: &Path, content: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("{}: {error} (no file is overwritten)", path.display()))?;
+    file.write_all(content.as_bytes())?;
+    Ok(())
+}
+
+/// Scaffold a Lua mod that loads, runs and unloads with no edits, so
+/// `mods pack` and `mods sign` work on it as it is. An id that is taken, an
+/// invalid id and a folder with files in it are refused, and no file is ever
+/// overwritten.
+fn new_mod(layout: &Layout, id: &str, dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    validate_mod_id(id)?;
+    let (candidates, _) = scan_packages(layout);
+    if candidates
+        .iter()
+        .any(|candidate| candidate.manifest.id() == id)
+    {
+        return Err(format!(
+            "{id} is already installed in {}: pick another id, or remove that folder first",
+            layout.packages_dir().display()
+        )
+        .into());
+    }
+    let target = dir.join(id);
+    if target.exists() {
+        if !target.is_dir() {
+            return Err(format!(
+                "{} is a file, not a folder: pick another --dir",
+                target.display()
+            )
+            .into());
+        }
+        if fs::read_dir(&target)?.next().is_some() {
+            return Err(format!(
+                "{} is not empty: use a new folder so that no file is overwritten",
+                target.display()
+            )
+            .into());
+        }
+    }
+    fs::create_dir_all(&target)?;
+    write_new(&target.join("mod.toml"), &lua_manifest(id))?;
+    write_new(
+        &target.join("main.lua"),
+        &LUA_TEMPLATE.replace("__ID__", id),
+    )?;
+    write_new(&target.join("README.md"), &lua_readme(id))?;
+    println!("created {id} at {}", target.display());
+    println!("  mod.toml, main.lua and README.md are ready; no file was overwritten");
+    println!("  next: larphook-cli mods validate {}", target.display());
+    Ok(())
+}
+
 fn create(command: CreateCommand) -> Result<(), Box<dyn std::error::Error>> {
     match command {
         CreateCommand::Lua { name, dir } => {
@@ -550,12 +617,7 @@ fn create(command: CreateCommand) -> Result<(), Box<dyn std::error::Error>> {
                 user_dir.join("main.lua"),
                 LUA_TEMPLATE.replace("__ID__", &name),
             )?;
-            fs::write(
-                user_dir.join("README.md"),
-                format!(
-                    "# {name}\n\nLarpHook Lua mod. Edit `main.lua`, then enable the folder in `mods/LarpHook/packages/`.\n"
-                ),
-            )?;
+            fs::write(user_dir.join("README.md"), lua_readme(&name))?;
             println!("created {} at {}", name, user_dir.display());
         }
         CreateCommand::Native { name, dir } => {
@@ -586,18 +648,39 @@ fn lua_manifest(id: &str) -> String {
 [mod]
 id = "{id}"
 name = "{id}"
-version = "1.0.0"
+version = "0.1.0"
 author = "Your name"
 description = "A LarpHook mod"
 type = "lua"
 entry = "main.lua"
 [compatibility]
-larphook = ">=0.2.0, <1.0.0"
+larphook = ">=0.3.0, <1.0.0"
 [permissions]
 storage = true
 input = false
 ui = false
 network = false
+assets = false
+audio = false
+"ui.prompts" = false
+"#
+    )
+}
+
+fn lua_readme(id: &str) -> String {
+    format!(
+        r#"# {id}
+
+A LarpHook Lua mod: one event handler, one timer and a clean unload in
+`main.lua`. Copy this folder into `Larp/mods/LarpHook/packages/`.
+
+## Tests
+
+- `larphook-cli mods validate .` checks the manifest and the entry file.
+- `larphook-cli mods pack .` builds a `.larpmod`, and `larphook-cli mods sign`
+  adds a signature to it.
+- With `hot_reload = true` in `Larp/mods/LarpHook/compatibility.toml`, saving
+  `main.lua` reloads the mod. `larphook-cli logs --tail 50` shows the log.
 "#
     )
 }
@@ -625,14 +708,26 @@ network = false
 }
 
 const LUA_TEMPLATE: &str = r#"-- __ID__
-Larp.Events.on("framework.ready", function(payload)
-    Larp.Log.info("hello from __ID__ (API " .. tostring(Larp.API_VERSION) .. ")")
-end)
+-- One event handler, one timer and a clean unload.
+--
+-- Set hot_reload = true in compatibility.toml, then save this file: the runtime
+-- unloads the mod and loads it again once the writes stop.
 
 local ticks = 0
+
+Larp.Events.on("framework.ready", function()
+    Larp.Storage.set("loaded", "yes")
+    Larp.Log.info("__ID__ is ready (Lua API " .. tostring(Larp.API_VERSION) .. ")")
+end)
+
 Larp.Timer.every(5000, function()
     ticks = ticks + 1
-    Larp.Log.info("still running: " .. ticks)
+    Larp.Log.info("__ID__ tick " .. ticks)
+end)
+
+Larp.OnUnload(function()
+    Larp.Storage.set("ticks", tostring(ticks))
+    Larp.Log.info("__ID__ unloaded after " .. ticks .. " tick(s)")
 end)
 "#;
 
