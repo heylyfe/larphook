@@ -1,0 +1,134 @@
+        return TrustStore::default();
+    };
+    TrustStore::parse(&text).unwrap_or_default()
+}
+
+/// Remove the `<id>: ` prefix that a loader message starts with, because the
+/// block already shows the id.
+fn without_id_prefix<'a>(id: &str, message: &'a str) -> &'a str {
+    message
+        .strip_prefix(id)
+        .and_then(|rest| rest.strip_prefix(": "))
+        .unwrap_or(message)
+}
+
+/// Read one package folder. Every failure becomes a reason, never an error.
+fn read_folder(
+    folder: &str,
+    path: &Path,
+    policy: SignaturePolicy,
+    trust: &TrustStore,
+    config: &Config,
+) -> Entry {
+    if folder.starts_with('.') {
+        return Entry::unreadable(
+            folder.to_owned(),
+            "the folder name starts with '.', so the loader skips it; a folder named .disabled-<name> is turned off with `mods disable`".to_owned(),
+        );
+    }
+    let manifest_path = path.join("mod.toml");
+    if !manifest_path.is_file() {
+        return Entry::unreadable(
+            folder.to_owned(),
+            "there is no mod.toml in this folder, so it is not a mod".to_owned(),
+        );
+    }
+    let manifest = match ModManifest::load(&manifest_path) {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            return Entry::unreadable(
+                folder.to_owned(),
+                format!("the package fails a check: {}", error.message),
+            );
+        }
+    };
+    let state = if policy == SignaturePolicy::Off {
+        SignatureState::Missing
+    } else {
+        verify_path(path, trust)
+    };
+    let (word, key) = signature_word(&state);
+    let mut entry = Entry {
+        folder: folder.to_owned(),
+        id: Some(manifest.id().to_owned()),
+        name: Some(manifest.r#mod.name.clone()),
+        version: Some(manifest.r#mod.version.clone()),
+        loader: Some(manifest.compatibility.larphook.clone()),
+        signature: Some((word.to_owned(), key)),
+        permissions: permission_names(&manifest.permissions),
+        loads: true,
+        reason: None,
+    };
+    if policy != SignaturePolicy::Off
+        && let SignatureDecision::Refuse(error) = apply_policy(policy, manifest.id(), &state)
+    {
+        entry.loads = false;
+        entry.reason = Some(without_id_prefix(manifest.id(), &error.message).to_owned());
+        return entry;
+    }
+    if let Err(error) = manifest.check_permissions(
+        config.security.allow_native_packages,
+        config.security.allow_network_access,
+    ) {
+        entry.loads = false;
+        entry.reason = Some(without_id_prefix(manifest.id(), &error.message).to_owned());
+        return entry;
+    }
+    if manifest.r#mod.kind == ModType::Lua {
+        let entry_file = path.join(&manifest.r#mod.entry);
+        if !entry_file.is_file() {
+            entry.loads = false;
+            entry.reason = Some(format!(
+                "the entry file {} is missing from the folder",
+                manifest.r#mod.entry
+            ));
+        }
+    }
+    entry
+}
+
+/// Read one `.larpmod` archive in the packages folder.
+fn read_archive(
+    name: &str,
+    path: &Path,
+    policy: SignaturePolicy,
+    trust: &TrustStore,
+    config: &Config,
+) -> Entry {
+    let installer = Installer::new(
+        path.parent().unwrap_or_else(|| Path::new(".")),
+        ArchiveLimits::default(),
+    );
+    let manifest = match installer.inspect(path) {
+        Ok((_, manifest)) => manifest,
+        Err(error) => {
+            return Entry::unreadable(
+                name.to_owned(),
+                format!("the package cannot be read: {}", error.message),
+            );
+        }
+    };
+    let state = if policy == SignaturePolicy::Off {
+        SignatureState::Missing
+    } else {
+        verify_path(path, trust)
+    };
+    let (word, key) = signature_word(&state);
+    let mut entry = Entry {
+        folder: name.to_owned(),
+        id: Some(manifest.id().to_owned()),
+        name: Some(manifest.r#mod.name.clone()),
+        version: Some(manifest.r#mod.version.clone()),
+        loader: Some(manifest.compatibility.larphook.clone()),
+        signature: Some((word.to_owned(), key)),
+        permissions: permission_names(&manifest.permissions),
+        loads: true,
+        reason: None,
+    };
+    if policy != SignaturePolicy::Off
+        && let SignatureDecision::Refuse(error) = apply_policy(policy, manifest.id(), &state)
+    {
+        entry.loads = false;
+        entry.reason = Some(without_id_prefix(manifest.id(), &error.message).to_owned());
+        return entry;
+    }
