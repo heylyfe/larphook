@@ -21,6 +21,9 @@ semver.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+larphook-runtime.workspace = true
+larphook-core.workspace = true
+larphook-host.workspace = true
 tempfile.workspace = true
 
 [lints]
