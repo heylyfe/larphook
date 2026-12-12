@@ -26,13 +26,14 @@ loader only. The small samples in `examples/` stay here for tests.
 | Scheduler (timers, budget, cancellation, coalescing) | Implemented, unit tested |
 | Package manifests, dependency resolver, `.larpmod` install/rollback | Implemented, unit tested |
 | Lua runtime, sandbox, memory and instruction limits | Implemented, unit tested |
-| Hot reload (file watcher with a 150 ms debounce) | Implemented, unit tested |
+| Hot reload (`hot_reload` in `compatibility.toml`, 300 ms debounce) | Implemented, unit tested; off by default |
+| Log rotation (4 MiB cap, 3 old files, set in `compatibility.toml`) | Implemented, unit tested |
 | Package signing (ed25519) and trust store | Implemented, unit tested |
 | Executable hash pinning (`exe_hash`, `verify-executable`) | Implemented, unit tested |
 | Native plugin panic guard | Implemented, unit tested; catches panics only, a hard fault still ends the process |
 | Native C ABI v1 and SDK headers | Implemented; layout checked against the C header |
 | Native package init/shutdown (`security.allow_native_packages`) | Lifecycle tested with a mock loader; Windows loader ran on Windows x64 with the example DLL; in-game load not tested |
-| CLI: doctor, mods, pack, install, create, verify-executable | Implemented; smoke tested |
+| CLI: doctor, logs, mods, pack, install, create, verify-executable | Implemented; smoke tested |
 | Audio (`Larp.Audio`) | API and recording null backend implemented, unit tested; no sound is played (no game audio hook) |
 | Interaction prompts (`Larp.UI`) | Registry and recording null backend implemented, unit tested; nothing is drawn (no game draw hook) |
 | In-game overlay / UI | Not implemented: no verified render hook |

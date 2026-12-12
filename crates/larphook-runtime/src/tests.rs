@@ -332,13 +332,15 @@ fn a_reload_changes_behaviour_and_keeps_one_script() {
 }
 
 #[test]
-fn development_mode_reload_marker_triggers_a_reload() {
+fn a_reload_marker_triggers_a_reload_when_hot_reload_is_on() {
     let dir = tempdir().unwrap();
     let layout = layout_with_mod(&dir, "example.reload", "");
-    let mut config = Config::default();
-    config.framework.development_mode = true;
     layout.ensure_dirs().unwrap();
-    config.save_atomic(&layout.config_path()).unwrap();
+    std::fs::write(
+        layout.larphook_dir().join("compatibility.toml"),
+        "schema_version = 1\nhot_reload = true\n[build]\nrelease = \"v1.3.1-amd-rc.4\"\narchitecture = \"x86_64\"\nadapter_version = \"0.2.0\"\n",
+    )
+    .unwrap();
     let Startup::Running(mut runtime) =
         Runtime::start(layout.clone(), mock_host(), StartOptions::default()).unwrap()
     else {

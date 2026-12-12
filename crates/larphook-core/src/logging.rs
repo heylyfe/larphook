@@ -103,6 +103,14 @@ impl Logger {
         self.inner.lock().expect("log lock").level = level;
     }
 
+    /// Replace the rotation cap and the number of old files kept. Called once
+    /// after `compatibility.toml` is read, before the first package loads.
+    pub fn set_rotation(&self, max_bytes: u64, retained: u32) {
+        let mut inner = self.inner.lock().expect("log lock");
+        inner.max_bytes = max_bytes.max(512);
+        inner.retained = retained.min(32);
+    }
+
     /// Log one line. Returns false when the level filters it out or the write
     /// fails; logging never panics and never stops the caller.
     pub fn log(
@@ -318,6 +326,27 @@ mod tests {
         assert!(logger.log_limited("k", 2, LogLevel::Warn, "api", "two"));
         assert!(!logger.log_limited("k", 2, LogLevel::Warn, "api", "three"));
         assert!(logger.log_limited("other", 1, LogLevel::Warn, "api", "other key"));
+    }
+
+    #[test]
+    fn rotation_can_be_changed_after_the_logger_starts() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("larphook.log");
+        let logger = Logger::new(LogLevel::Info, &path, 1 << 20, 1);
+        logger.set_rotation(600, 3);
+        for index in 0..40 {
+            logger.log(
+                LogLevel::Info,
+                "core",
+                None,
+                None,
+                &format!("line {index} padding"),
+            );
+        }
+        logger.flush();
+        assert!(rotation_name(&path, 3).exists(), "three old files stay");
+        assert!(!rotation_name(&path, 4).exists());
+        assert!(fs::metadata(&path).unwrap().len() <= 600);
     }
 
     #[test]

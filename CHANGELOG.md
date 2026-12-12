@@ -4,6 +4,19 @@
 
 ### Added
 
+- Hot reload for Lua packages: set `hot_reload = true` in `compatibility.toml`
+  and a change inside a running package reloads that one package 300 ms after
+  the writes stop. Other packages keep running with their timers and storage;
+  `Larp.Storage` and `Larp.Config` values survive the reload. A refused new
+  version (broken `mod.toml`, Lua error, permission the settings do not allow)
+  leaves the old version running, logs one line with the reason, and is not
+  tried again until a file changes. Off by default, because a reload restarts
+  the mod.
+- Log rotation from `compatibility.toml`: `[logging] max_file_size_mb = 4` and
+  `retained_files = 3`, so at most four files stay and a long session cannot
+  fill the disk. `larphook-cli doctor` reports the log path, its size and the
+  rotation in effect. New command `larphook-cli logs --tail 50` prints the end
+  of the newest log and the paths of the older files.
 - `larphook-cli doctor --root <Larp>` now prints one read-only report: the game
   folder, the executable, its hash against the pinned value, the loader build,
   `compatibility.toml` and what it sets, every package with its version,
@@ -81,6 +94,9 @@
 
 ### Changed
 
+- Hot reload is now controlled by `hot_reload` in `compatibility.toml` instead
+  of `framework.development_mode`, so one file decides it and the default is
+  off. The debounce before a reload is 300 ms.
 - The Bolt-On mod, its loadout editor and its Blender models moved to the
   `heylyfe/larphook-bolt-on` repository. This repository is the loader only.
   `crates/larphook-runtime/tests/sample_mod.rs` now covers package loading with

@@ -43,6 +43,12 @@ enum Command {
     Version,
     /// Print the real SHA-256 of `bin/larp.exe`, to pin in compatibility.toml.
     VerifyExecutable,
+    /// Print the last lines of the newest log and the older log files.
+    Logs {
+        /// How many lines of the newest log to print.
+        #[arg(long, default_value_t = 50)]
+        tail: usize,
+    },
     #[command(subcommand)]
     Mods(ModsCommand),
     #[command(subcommand)]
@@ -71,7 +77,7 @@ enum ModsCommand {
     Install { file: PathBuf },
     /// Restore the newest backup of a package.
     Rollback { id: String },
-    /// Ask a running game to reload a Lua mod (needs development_mode = true).
+    /// Ask a running game to reload a Lua mod (needs hot_reload = true).
     Reload { id: String },
     /// Make a new ed25519 signing key and its public key file.
     Keygen {
@@ -131,6 +137,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::VerifyExecutable => verify_executable(&layout),
+        Command::Logs { tail } => logs(&layout, tail),
         Command::Mods(command) => mods(&layout, command),
         Command::Create(command) => create(command),
         Command::ExportDiagnostics => {
@@ -190,6 +197,56 @@ fn verify_executable(layout: &Layout) -> Result<(), Box<dyn std::error::Error>> 
     println!("  inside [build]: executable_sha256 = \"{hash}\"");
     println!("  at the top:      exe_hash = \"warn\" or \"require\"");
     Ok(())
+}
+
+/// Print the newest log's last lines and the paths of the older rotated files.
+/// Read only: nothing is opened for writing.
+fn logs(layout: &Layout, tail: usize) -> Result<(), Box<dyn std::error::Error>> {
+    let newest = layout.log_path();
+    if !newest.is_file() {
+        return Err(format!(
+            "{} is missing: start LarpCity once so LarpHook writes its log, or pass --root with the Larp folder that holds mods\\LarpHook\\logs.",
+            newest.display()
+        )
+        .into());
+    }
+    let text = fs::read_to_string(&newest)?;
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let start = lines.len().saturating_sub(tail);
+    println!(
+        "{} ({} lines, {} bytes)",
+        newest.display(),
+        lines.len(),
+        text.len()
+    );
+    for line in &lines[start..] {
+        println!("{line}");
+    }
+    let mut older = Vec::new();
+    for index in 1..=32u32 {
+        let path = rotation_path(&newest, index);
+        if !path.is_file() {
+            continue;
+        }
+        let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        older.push((path, size));
+    }
+    if older.is_empty() {
+        println!("\nno older log files");
+    } else {
+        println!("\nolder log files, newest first:");
+        for (path, size) in older {
+            println!("  {} ({size} bytes)", path.display());
+        }
+    }
+    Ok(())
+}
+
+fn rotation_path(path: &Path, index: u32) -> PathBuf {
+    PathBuf::from(format!("{}.{index}", path.display()))
 }
 
 /// The prefix a disabled package folder starts with. The loader skips every
@@ -441,7 +498,7 @@ fn mods(layout: &Layout, command: ModsCommand) -> Result<(), Box<dyn std::error:
             }
             let marker = layout.packages_dir().join(format!(".reload-{id}"));
             std::fs::write(&marker, b"")?;
-            println!("reload requested for {id}; needs framework.development_mode = true");
+            println!("reload requested for {id}; needs hot_reload = true in compatibility.toml");
         }
     }
     Ok(())

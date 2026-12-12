@@ -7,12 +7,12 @@ Date: 2026-12-12. Environment: Linux x64 container (Intel Xeon Platinum 8488C,
 
 ```text
 cargo test --workspace
-238 passed, 0 failed (5 ignored benchmarks)
+249 passed, 0 failed (5 ignored benchmarks)
 ```
 
 | Crate | Tests |
 |---|---|
-| `larphook-core` | 51 |
+| `larphook-core` | 55 |
 | `larphook-events` | 8 |
 | `larphook-scheduler` | 9 |
 | `larphook-packages` | 46 |
@@ -29,7 +29,8 @@ cargo test --workspace
 | `larphook-runtime` (native lifecycle) | 4 (+1 on Windows) |
 | `larphook-runtime` (readable refusals) | 6 |
 | `larphook-runtime` (`samples/` load, reload, unload) | 4 |
-| `larphook-cli` | 8 |
+| `larphook-runtime` (hot reload: swap, storage, refused versions) | 5 |
+| `larphook-cli` | 10 |
 | C ABI layout (C, gcc) | 1 program |
 
 Coverage includes: config migration and quarantine, log rotation, event ordering
@@ -47,7 +48,14 @@ log line, `off` skipping the check, and a trusted signed package still running
 its Lua. Watcher tests change a file, write a burst and delete a package
 folder. Hash pinning tests cover a matching hash, a different hash under `warn`
 and under `require`, a missing executable, `off`, and a 3 MiB file read in tiny
-chunks with the same digest as a small stream. Native guard tests show a
+chunks with the same digest as a small stream. Hot reload tests load two
+packages, change one file and check that the other kept its timer counter and
+its own storage; they reload and check that `Larp.Storage` survived and the
+unload callback ran once per swap; a Lua syntax error and a refused network
+permission each keep the old version and log one line; six quick writes are one
+reload; and nothing reloads while `hot_reload` is off. Log rotation tests write
+past a small cap, then check the number of files and that a cap set after the
+logger starts is used. Native guard tests show a
 panicking init caught and logged once, a second call refused without running
 the plugin again, and the other native and Lua mods still loading, running and
 shutting down. Refusal tests cover a broken `mod.toml`, an unsigned package
@@ -57,7 +65,8 @@ says `To fix:`. Sample tests load each package in `samples/`, run it, reload it
 and check that the unload callback ran exactly twice: once at the reload and
 once at exit, which fails if the old script was left behind.
 Doctor tests cover a good install, a missing executable, an unsigned package
-under `warn`, and a permission that `compatibility.toml` does not allow. Audio
+under `warn`, a permission that `compatibility.toml` does not allow, and the
+log path, size and rotation. Audio
 and prompt tests
 check the recording null backends: a call with the permission or capability
 off is refused, a call with the permission on records the exact request, an
@@ -72,13 +81,15 @@ is skipped when `LARPHOOK_TEST_NATIVE_DLL` is unset.
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` | 238 pass |
+| `cargo test --workspace` | 249 pass |
 | `cargo test --workspace` (Windows x64, `LARPHOOK_TEST_NATIVE_DLL` set) | Pass in the Windows CI job |
 | `cargo build -p larphook-dll` (Linux cdylib) | Pass |
 | `cargo check -p larphook-win --target x86_64-pc-windows-msvc` | Pass |
 | `gcc -std=c11 tests/abi/abi_layout.c` | Pass (32-byte struct, expected offsets) |
 | CLI smoke test (doctor/create/list/validate/pack/install/disable/enable/rollback) | Pass |
+| `larphook-cli --root <fixture> logs --tail 2` | Pass; printed the last lines and the older file path |
 | Doctor on a fresh install layout | Correct: only the missing Windows DLL is reported |
+| Doctor log line on a fixture install | Correct: path, size, 4 MiB cap and 3 old files reported |
 | `cargo build --release -p larphook-dll` (Windows x64, MSVC) | Pass; exports `LarpHook_GetAPI` |
 | Example native package build (`cl`, Windows x64) | Pass; exports the two plugin functions |
 | `the_windows_loader_initialises_a_real_plugin_dll` (Windows) | Pass; real `LoadLibraryW` init and shutdown |

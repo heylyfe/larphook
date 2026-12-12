@@ -2,8 +2,8 @@
 //!
 //! The watcher turns filesystem events into at most one change per package per
 //! burst: it collects events until the folder has been quiet for
-//! [`DEBOUNCE`], then reports each affected package once. A change while the
-//! game is not in development mode never reaches this module.
+//! [`DEBOUNCE`], then reports each affected package once. A change while hot
+//! reload is off never reaches this module.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 /// How long the folder must be quiet before a change is reported. Editors
 /// often write a file more than once (a temp file and a rename), so a short
 /// wait collapses those writes into one reload.
-pub const DEBOUNCE: Duration = Duration::from_millis(150);
+pub const DEBOUNCE: Duration = Duration::from_millis(300);
 
 /// One thing the runtime must act on.
 #[derive(Debug, Clone, PartialEq, Eq)]

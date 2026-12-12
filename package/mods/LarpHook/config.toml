@@ -4,11 +4,14 @@ schema_version = 1
 [framework]
 enabled = true
 safe_mode = false
+# Older installs used this. Hot reload is now set in compatibility.toml.
 development_mode = false
 
 [logging]
+# compatibility.toml sets the size cap and the file count; these values apply
+# only when it has no [logging] table.
 level = "info"
-max_file_size_mb = 5
+max_file_size_mb = 4
 retained_files = 3
 
 [scheduler]

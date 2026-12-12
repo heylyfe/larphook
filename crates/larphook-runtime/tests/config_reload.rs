@@ -1,6 +1,6 @@
-//! Development mode watches each Lua mod's `config.toml`. When the file
-//! changes, the runtime reloads that mod, so new values take effect without a
-//! restart. Outside development mode the watch does nothing.
+//! Hot reload watches each Lua mod's `config.toml`. When the file changes, the
+//! runtime reloads that mod, so new values take effect without a restart. With
+//! hot reload off the watch does nothing.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,15 +24,18 @@ fn build_info() -> BuildInfo {
     }
 }
 
-fn layout_with_config(development_mode: bool) -> (tempfile::TempDir, Layout) {
+fn layout_with_config(hot_reload: bool) -> (tempfile::TempDir, Layout) {
     let dir = tempfile::tempdir().unwrap();
     let layout = Layout::new(dir.path());
     layout.ensure_dirs().unwrap();
-    std::fs::write(
-        layout.config_path(),
-        format!("[framework]\nenabled = true\ndevelopment_mode = {development_mode}\n"),
-    )
-    .unwrap();
+    std::fs::write(layout.config_path(), "[framework]\nenabled = true\n").unwrap();
+    if hot_reload {
+        std::fs::write(
+            layout.larphook_dir().join("compatibility.toml"),
+            "schema_version = 1\nhot_reload = true\n[build]\nrelease = \"v1.3.1-amd-rc.4\"\narchitecture = \"x86_64\"\nadapter_version = \"0.2.0\"\n",
+        )
+        .unwrap();
+    }
     (dir, layout)
 }
 
@@ -126,7 +129,7 @@ fn an_unchanged_config_is_not_reloaded() {
 }
 
 #[test]
-fn development_mode_off_ignores_the_config_watch() {
+fn hot_reload_off_ignores_the_config_watch() {
     let (_dir, layout) = layout_with_config(false);
     install_logging_mod(&layout);
     let package = layout.packages_dir().join("example.config");

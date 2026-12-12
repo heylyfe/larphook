@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use larphook_core::buildinfo::{
     BuildInfo, CompatibilityManifest, CompatibilityStatus, ExeHashDecision, SignaturePolicy,
-    check_executable,
+    check_executable, sha256_reader,
 };
 use larphook_core::capabilities::CapabilitySet;
 use larphook_core::config::Config;
@@ -150,6 +150,11 @@ pub struct Runtime {
     folders: HashMap<PathBuf, String>,
     /// Development-mode watcher. `None` means marker polling instead.
     watcher: Option<PackageWatcher>,
+    /// `compatibility.toml`'s `hot_reload`. Off unless the player turns it on.
+    hot_reload: bool,
+    /// The files a refused reload saw, keyed by mod id. While they stay the
+    /// same, the runtime does not try again and does not log again.
+    reload_failures: HashMap<String, String>,
 }
 
 struct LoadedNative {
@@ -266,8 +271,25 @@ impl Runtime {
         // Policy for signed packages. `compatibility.toml` decides; without one
         // the default is `warn`, so nothing is refused by surprise.
         let mut signature_policy = SignaturePolicy::default();
+        let mut hot_reload = false;
         if let Some(manifest) = &compatibility_manifest {
             signature_policy = manifest.signature;
+            let logging = manifest.logging;
+            logger.set_rotation(
+                logging.max_file_size_mb.saturating_mul(1024 * 1024),
+                logging.retained_files,
+            );
+            logger.log(
+                LogLevel::Info,
+                "core",
+                None,
+                None,
+                &format!(
+                    "log rotation: {} MiB per file, {} old file(s) kept",
+                    logging.max_file_size_mb, logging.retained_files
+                ),
+            );
+            hot_reload = manifest.hot_reload;
             if signature_policy != SignaturePolicy::Warn {
                 logger.log(
                     LogLevel::Info,
@@ -310,6 +332,17 @@ impl Runtime {
 
             capabilities = compatibility.capabilities;
         }
+        logger.log(
+            LogLevel::Info,
+            "packages",
+            None,
+            None,
+            if hot_reload {
+                "hot reload is on: a changed Lua package is reloaded after 300 ms of quiet"
+            } else {
+                "hot reload is off: set hot_reload = true in compatibility.toml to reload a changed package"
+            },
+        );
         report.capabilities = capabilities.clone();
         install_api_state(Arc::clone(&logger), capabilities.clone());
 
@@ -395,6 +428,8 @@ impl Runtime {
             trust,
             folders: HashMap::new(),
             watcher: None,
+            hot_reload,
+            reload_failures: HashMap::new(),
         };
         // Record each mod's config as it was at load, so the watch reacts to
         // edits only, not to the file that was already there.
@@ -462,9 +497,21 @@ impl Runtime {
                 format!("no installed package has the id {id}"),
             ));
         };
+        if self.native.iter().any(|loaded| loaded.id == id) {
+            return Err(LarpError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{id}: a native plugin cannot be reloaded while the game runs; restart LarpCity to load the new DLL. To fix: close the game, replace the DLL in the package, then start it again."
+                ),
+            ));
+        }
         let manifest = ModManifest::load(&root.join("mod.toml"))?;
-        // The folder may have changed since it loaded, so check the policy
-        // again. A refused reload keeps the running script.
+        // The folder may have changed since it loaded, so check the policy and
+        // the permissions again. A refused reload keeps the running script.
+        manifest.check_permissions(
+            self.config.security.allow_native_packages,
+            self.config.security.allow_network_access,
+        )?;
         check_signature(self.signature_policy, &self.trust, id, &root, &self.logger)?;
         self.scripts.reload(
             id,
@@ -480,9 +527,9 @@ impl Runtime {
         Ok(())
     }
 
-    /// Development mode only: act on what the file watcher saw.
+    /// Hot reload only: act on what the file watcher saw.
     fn poll_changes(&mut self) {
-        if !self.config.framework.development_mode {
+        if !self.hot_reload {
             return;
         }
         if self.watcher.is_some() {
@@ -537,29 +584,36 @@ impl Runtime {
     }
 
     /// Reload one loaded mod and log the outcome. A failed reload keeps the
-    /// running script, as an explicit reload does.
+    /// running script. The refused files are remembered, so the same failure
+    /// is tried and logged once, not on every tick.
     fn reload_with_reason(&mut self, id: &str, reason: &str) {
         if !self.report.loaded.iter().any(|loaded| loaded == id) {
             return;
         }
+        let Some(root) = find_package_root(&self.layout, id) else {
+            return;
+        };
+        let fingerprint = package_fingerprint(&root);
+        if self.reload_failures.get(id) == Some(&fingerprint) {
+            return;
+        }
         match self.reload(id) {
             Ok(()) => {
+                self.reload_failures.remove(id);
+                self.config_snapshots
+                    .insert(id.to_owned(), std::fs::read(root.join("config.toml")).ok());
                 self.logger
                     .log(LogLevel::Info, "packages", Some(id), None, reason);
-                let root = find_package_root(&self.layout, id);
-                let config = root.map(|root| std::fs::read(root.join("config.toml")).ok());
-                if let Some(config) = config {
-                    self.config_snapshots.insert(id.to_owned(), config);
-                }
             }
             Err(error) => {
+                self.reload_failures.insert(id.to_owned(), fingerprint);
                 self.logger.log(
                     LogLevel::Warn,
                     "packages",
                     Some(id),
                     Some(error.code),
                     &format!(
-                        "{reason}; reload failed, old script kept: {}",
+                        "a file changed, but the new version is refused: {}. The old version keeps running; the runtime waits for the next file change.",
                         error.message
                     ),
                 );
@@ -584,6 +638,7 @@ impl Runtime {
         self.report.loaded.retain(|loaded| loaded != id);
         self.config_snapshots.remove(id);
         self.error_counts.remove(id);
+        self.reload_failures.remove(id);
         self.folders.retain(|_, loaded| loaded != id);
         self.logger
             .log(LogLevel::Warn, "packages", Some(id), None, reason);
@@ -596,7 +651,7 @@ impl Runtime {
     /// Start the file watcher in development mode. When the platform cannot
     /// watch, the marker polling below keeps working instead.
     fn start_watcher(&mut self) {
-        if !self.config.framework.development_mode {
+        if !self.hot_reload {
             return;
         }
         let directory = self.layout.packages_dir();
@@ -638,7 +693,7 @@ impl Runtime {
     /// too. `larphook-cli mods reload` writes the marker. Polled at most four
     /// times a second, so the check is negligible.
     fn poll_reload_requests(&mut self) {
-        if !self.config.framework.development_mode {
+        if !self.hot_reload {
             return;
         }
         if self.last_reload_poll.elapsed() < Duration::from_millis(250) {
@@ -721,25 +776,7 @@ impl Runtime {
             }
         }
         for id in changed {
-            match self.reload(&id) {
-                Ok(()) => self.logger.log(
-                    LogLevel::Info,
-                    "packages",
-                    Some(&id),
-                    None,
-                    "config.toml changed, reloaded",
-                ),
-                Err(error) => self.logger.log(
-                    LogLevel::Warn,
-                    "packages",
-                    Some(&id),
-                    Some(error.code),
-                    &format!(
-                        "config.toml changed, reload failed, old script kept: {}",
-                        error.message
-                    ),
-                ),
-            };
+            self.reload_with_reason(&id, "config.toml changed, reloaded");
         }
     }
 
@@ -829,6 +866,20 @@ fn default_loader() -> Box<dyn NativePluginLoader> {
     {
         Box::new(UnsupportedLoader)
     }
+}
+
+/// A digest of the files a reload reads. A refused edit keeps the same digest
+/// until the author changes the file, so the runtime can wait instead of
+/// retrying and logging on every tick.
+fn package_fingerprint(root: &Path) -> String {
+    let mut bytes = std::fs::read(root.join("mod.toml")).unwrap_or_default();
+    if let Ok(manifest) = ModManifest::load(&root.join("mod.toml")) {
+        bytes.push(0);
+        bytes.extend_from_slice(
+            &std::fs::read(root.join(&manifest.r#mod.entry)).unwrap_or_default(),
+        );
+    }
+    sha256_reader(bytes.as_slice()).unwrap_or_default()
 }
 
 fn find_package_root(layout: &Layout, id: &str) -> Option<std::path::PathBuf> {
