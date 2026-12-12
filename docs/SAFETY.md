@@ -111,6 +111,21 @@ host or mod function pointer, or reads a raw pointer that Win32 owns. Removing
 one would mean changing the ABI or copying data differently, not deleting work.
 The audit found no block that was unnecessary or that could become safe.
 
+## What `install` and `uninstall` may write
+
+These two commands are the only ones that change a mod folder while the game
+is not running. They write under `<Larp>/mods/LarpHook/` and nowhere else:
+
+- `install` reads the package file, unpacks it into `packages/.staging-<id>`,
+  then moves that folder to `packages/<mod id>/` in one step. When a version
+  is replaced, the old folder goes to `packages/.backup/` first and comes back
+  if the move fails. Nothing outside `packages/` is written.
+- `uninstall` removes `packages/<mod id>/` and `data/<mod id>/`. It keeps no
+  copy and writes nothing else.
+
+Both refuse before writing when a check fails. Neither starts the game, loads a
+mod script, or changes `config.toml`, `trusted-keys.toml` or the log.
+
 ## Rules for a new block
 
 1. Prefer safe code. A new block needs a reason that this list can state in one

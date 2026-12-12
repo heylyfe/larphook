@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod doctor;
+mod install;
 mod ls;
 mod mock;
+mod package_state;
 mod run;
 
 use clap::{Parser, Subcommand};
@@ -110,6 +112,22 @@ enum Command {
         /// Fire this framework event after the mod loads.
         #[arg(long)]
         event: Option<String>,
+    },
+    /// Install a .larpmod package, after the checks `ls` shows.
+    Install {
+        /// The package file to install.
+        file: PathBuf,
+        /// Answer the signature question with yes, for scripts.
+        #[arg(long)]
+        yes: bool,
+        /// Install an older version over a newer one.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Remove an installed mod folder and its storage folder.
+    Uninstall {
+        /// The mod id to remove.
+        id: String,
     },
     /// Write a ready Lua mod from a template. Never overwrites a file.
     New {
@@ -270,6 +288,14 @@ fn main() -> ExitCode {
                 json,
             });
         }
+        Command::Install { file, yes, force } => install::install(install::InstallOptions {
+            root: cli.root.clone(),
+            file,
+            yes,
+            force,
+        })
+        .map_err(Into::into),
+        Command::Uninstall { id } => install::uninstall(&cli.root, &id).map_err(Into::into),
         Command::New { id, dir } => new_mod(&layout, &id, &dir),
         Command::Mods(command) => mods(&layout, command),
         Command::Create(command) => create(command),
