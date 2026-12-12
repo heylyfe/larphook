@@ -8,14 +8,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use larphook_core::buildinfo::{CompatibilityManifest, SignaturePolicy};
+use larphook_core::buildinfo::SignaturePolicy;
 use larphook_core::config::Config;
 use larphook_core::paths::Layout;
 use larphook_packages::{
-    ArchiveLimits, Installer, ModManifest, ModType, Permissions, SignatureDecision, SignatureState,
-    TrustStore, apply_policy, verify_path,
+    ArchiveLimits, Installer, ModManifest, ModType, SignatureDecision, SignatureState, TrustStore,
+    apply_policy, verify_path,
 };
 use serde_json::{Value, json};
+
+use crate::package_state::{permission_names, read_config, read_trust, signature_policy};
 
 /// What the command reads and how it prints.
 pub struct Options {
@@ -41,25 +43,6 @@ fn policy_word(policy: SignaturePolicy) -> &'static str {
         SignaturePolicy::Warn => "warn",
         SignaturePolicy::Require => "require",
     }
-}
-
-/// The permissions a manifest asks for, in the order `mod.toml` lists them.
-fn permission_names(permissions: &Permissions) -> Vec<String> {
-    let mut names = Vec::new();
-    for (on, name) in [
-        (permissions.storage, "storage"),
-        (permissions.input, "input"),
-        (permissions.ui, "ui"),
-        (permissions.network, "network"),
-        (permissions.assets, "assets"),
-        (permissions.audio, "audio"),
-        (permissions.ui_prompts, "ui.prompts"),
-    ] {
-        if on {
-            names.push(name.to_owned());
-        }
-    }
-    names
 }
 
 /// What `ls` learned about one folder or archive.
@@ -107,37 +90,6 @@ impl Entry {
             "reason": self.reason,
         })
     }
-}
-
-/// The `compatibility.toml` signature policy, or the default `warn` when the
-/// file is missing or cannot be read. Reading only: a broken file is not moved.
-fn signature_policy(layout: &Layout) -> SignaturePolicy {
-    let path = layout.larphook_dir().join("compatibility.toml");
-    let Ok(text) = fs::read_to_string(&path) else {
-        return SignaturePolicy::Warn;
-    };
-    CompatibilityManifest::parse(&text)
-        .map(|manifest| manifest.signature)
-        .unwrap_or(SignaturePolicy::Warn)
-}
-
-/// `config.toml`, parsed with no side effect. A broken file yields the
-/// defaults; `Config::load` would move it aside, and `ls` writes nothing.
-fn read_config(layout: &Layout) -> Config {
-    let Ok(text) = fs::read_to_string(layout.config_path()) else {
-        return Config::default();
-    };
-    Config::parse(&text)
-        .map(|(config, _)| config)
-        .unwrap_or_default()
-}
-
-/// The keys the user trusts, read with no side effect.
-fn read_trust(layout: &Layout) -> TrustStore {
-    let Ok(text) = fs::read_to_string(layout.trust_store_path()) else {
-        return TrustStore::default();
-    };
-    TrustStore::parse(&text).unwrap_or_default()
 }
 
 /// Remove the `<id>: ` prefix that a loader message starts with, because the

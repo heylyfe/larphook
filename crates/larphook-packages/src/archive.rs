@@ -237,39 +237,47 @@ impl Installer {
             return Err(error);
         }
 
+        let placed = self.place(&id, &staging, &live);
+        if placed.is_err() {
+            // Whatever step failed, never leave a staging folder behind.
+            let _ = fs::remove_dir_all(&staging);
+        }
+        placed
+    }
+
+    /// Move the checked staging folder into the live path, in one step. The
+    /// old version stays a backup, and comes back when the move fails.
+    fn place(&self, id: &str, staging: &Path, live: &Path) -> LarpResult<InstallOutcome> {
         if live.exists() {
-            let backup = self.backup_path(&id)?;
+            let backup = self.backup_path(id)?;
             fs::create_dir_all(backup.parent().expect("backup has a parent"))?;
-            if let Err(error) = fs::rename(&live, &backup) {
-                let _ = fs::remove_dir_all(&staging);
+            if let Err(error) = fs::rename(live, &backup) {
                 return Err(LarpError::io(format!(
                     "could not back up {}",
                     live.display()
                 ))(error));
             }
-            if let Err(error) = fs::rename(&staging, &live) {
+            if let Err(error) = fs::rename(staging, live) {
                 // Put the old version back; never leave the mod missing.
-                let _ = fs::rename(&backup, &live);
-                let _ = fs::remove_dir_all(&staging);
+                let _ = fs::rename(&backup, live);
                 return Err(LarpError::io(format!(
                     "could not install {}",
                     live.display()
                 ))(error));
             }
             return Ok(InstallOutcome::Updated {
-                id,
-                path: live,
+                id: id.to_owned(),
+                path: live.to_path_buf(),
                 backup,
             });
         }
-        if let Err(error) = fs::rename(&staging, &live) {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(LarpError::io(format!(
-                "could not install {}",
-                live.display()
-            ))(error));
-        }
-        Ok(InstallOutcome::Installed { id, path: live })
+        fs::rename(staging, live).map_err(|error| {
+            LarpError::io(format!("could not install {}", live.display()))(error)
+        })?;
+        Ok(InstallOutcome::Installed {
+            id: id.to_owned(),
+            path: live.to_path_buf(),
+        })
     }
 
     fn extract(&self, archive_path: &Path, destination: &Path) -> LarpResult<()> {

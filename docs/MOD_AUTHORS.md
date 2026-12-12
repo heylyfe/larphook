@@ -239,6 +239,30 @@ in name order, and the run ends with one line of counts. The exit code is 0
 when every package would load and 2 when at least one would not, so a build
 script can use it as a check. `--json` prints the same data with a fixed shape.
 
+## Put it in and take it out
+
+Two commands move a package in and out, without opening the folder:
+
+```text
+larphook-cli install path/to/my-mod-1.0.0.larpmod --root C:\Larp
+larphook-cli uninstall my-mod --root C:\Larp
+```
+
+`install` checks the package first, with the same checks that `ls` shows: the
+size caps, the path rules, `mod.toml`, the signature policy and the
+permissions. A package that would not load is refused, and nothing is written.
+When the package is not signed by a trusted key, it prints the mod, the
+signature and the permissions, and asks one yes or no question; `--yes`
+answers it for a script. It unpacks into a temporary folder and moves that
+folder into place in one step, so a failed move leaves the old version as it
+was. An older version is refused while a newer one is installed, unless you
+add `--force`.
+
+`uninstall` removes the package folder and that mod's storage folder, and says
+what it removed. Your config, the log and the other mods stay.
+
+`ls` shows the result straight after either command.
+
 ## What cannot be done yet
 
 The game does not allow these, and no API pretends otherwise:

@@ -52,6 +52,10 @@ name = "See what is installed"
 detail = "larphook-cli ls prints every package in a folder and one plain sentence for each one that would not load, without running it."
 
 [[works]]
+name = "Install and remove"
+detail = "larphook-cli install puts a package in one step, after the checks ls shows; uninstall removes the mod folder and its storage folder."
+
+[[works]]
 name = "Diagnostics"
 detail = "Larp.Diagnostics and the log show counts, and one line for each problem."
 
