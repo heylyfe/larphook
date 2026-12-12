@@ -79,7 +79,9 @@ fn a_key_file_round_trips_and_keeps_its_id() {
 #[test]
 fn a_key_file_with_the_wrong_id_is_refused() {
     let key = SigningKey::generate();
-    let text = key.to_secret_file().replace(key.key_id(), "0000000000000000");
+    let text = key
+        .to_secret_file()
+        .replace(key.key_id(), "0000000000000000");
     assert!(SigningKey::from_secret_file(&text).is_err());
 }
 
