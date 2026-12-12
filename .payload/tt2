@@ -1,0 +1,134 @@
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    let (_key, public) = keygen(dir.path(), "author");
+    let hex = public_hex(&public);
+
+    let run = trust(&root, &["add", &hex]);
+    assert_ne!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text.contains("no trust store exists yet"),
+        "{}",
+        run.text
+    );
+    assert!(run.text.contains("Create it? [y/N]"), "{}", run.text);
+    assert!(!store_path(&root).exists(), "nothing must be written");
+}
+
+#[test]
+fn creating_the_store_with_yes_writes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    let (_key, public) = keygen(dir.path(), "author");
+    let hex = public_hex(&public);
+
+    let run = trust(&root, &["add", &hex, "--yes"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!run.text.contains("Create it?"), "{}", run.text);
+    assert!(store_path(&root).is_file(), "the store is missing");
+    let text = fs::read_to_string(store_path(&root)).unwrap();
+    assert!(text.contains(&key_id(&public)), "{text}");
+}
+
+#[test]
+fn add_takes_hex_and_base64_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    let (_first_key, first) = keygen(dir.path(), "first");
+    let (_second_key, second) = keygen(dir.path(), "second");
+
+    let hex = public_hex(&first);
+    let run = trust(&root, &["add", &hex, "--yes"]);
+    assert_eq!(run.code, 0, "hex text was refused: {}", run.text);
+
+    let encoded = base64(&public_hex(&second));
+    let run = trust(&root, &["add", &encoded, "--yes"]);
+    assert_eq!(run.code, 0, "base64 text was refused: {}", run.text);
+
+    let listed = trust(&root, &["list"]);
+    assert!(listed.text.contains(&key_id(&first)), "{}", listed.text);
+    assert!(listed.text.contains(&key_id(&second)), "{}", listed.text);
+    assert!(listed.text.contains("2 key(s)"), "{}", listed.text);
+}
+
+#[test]
+fn remove_takes_one_key_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    let (_key, public) = keygen(dir.path(), "author");
+    let id = key_id(&public);
+    assert_eq!(
+        trust(&root, &["add", &public.display().to_string(), "--yes"]).code,
+        0
+    );
+
+    let run = trust(&root, &["remove", &id[..8]]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains(&format!("removed {id}")), "{}", run.text);
+
+    let listed = trust(&root, &["list"]);
+    assert!(listed.text.contains("0 key(s)"), "{}", listed.text);
+    assert!(!listed.text.contains(&id), "{}", listed.text);
+    let text = fs::read_to_string(store_path(&root)).unwrap();
+    assert!(!text.contains(&id), "{text}");
+}
+
+#[test]
+fn remove_of_an_unknown_fingerprint_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    let (_key, public) = keygen(dir.path(), "author");
+    assert_eq!(
+        trust(&root, &["add", &public.display().to_string(), "--yes"]).code,
+        0
+    );
+
+    let run = trust(&root, &["remove", "ffffffff"]);
+    assert_ne!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text.contains("no trusted key starts with ffffffff"),
+        "{}",
+        run.text
+    );
+    let text = fs::read_to_string(store_path(&root)).unwrap();
+    assert!(
+        text.contains(&key_id(&public)),
+        "the key was removed:\n{text}"
+    );
+}
+
+#[test]
+fn a_removed_key_leaves_its_mod_untrusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = larp(dir.path());
+    let (key, public) = keygen(dir.path(), "author");
+    let id = key_id(&public);
+    let file = pack(&mod_folder(dir.path(), "example.signed", "1.0.0"));
+    sign(&file, &key);
+
+    assert_eq!(
+        trust(&root, &["add", &public.display().to_string(), "--yes"]).code,
+        0
+    );
+    let installed = install(&root, &file);
+    assert_eq!(installed.code, 0, "{}", installed.text);
+    assert!(
+        ls(&root).text.contains("signature    trusted"),
+        "{}",
+        ls(&root).text
+    );
+
+    let removed = trust(&root, &["remove", &id]);
+    assert_eq!(removed.code, 0, "{}", removed.text);
+    assert!(
+        removed
+            .text
+            .contains("installed mod(s) are signed by this key: example.signed"),
+        "the removal must name the mod:\n{}",
+        removed.text
+    );
+    assert!(removed.text.contains("unknown key"), "{}", removed.text);
+
+    let after = ls(&root);
+    assert!(
+        after.text.contains("unknown key"),
+        "the mod must report an unknown key:\n{}",
