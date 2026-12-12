@@ -113,6 +113,17 @@ footer { padding: 16px 24px 32px; color: var(--muted); font-size: 12px; border-t
 <a href="#Larp.UI.prompts" data-nav="larp.ui.prompts list the prompts this mod registered. table one table per prompt with id label and distance">prompts</a>
 </div>
 <div class="navgroup">
+<a href="#Larp.Draw" data-nav="larp.draw draw text or a rectangle. no render hook exists yet so the loader refuses every call with unsupported a stand-in host can record it. table">Larp.Draw</a>
+<a href="#Larp.Draw.text" data-nav="larp.draw.text ask the host to draw one line of text at a screen position. true or nil and a reason string text string x integer y integer size number invalid_argument the text is empty or a number is out of range or not finite limit_exceeded the text is longer than 256 bytes unsupported this build has no render hook">text</a>
+<a href="#Larp.Draw.rect" data-nav="larp.draw.rect ask the host to draw one filled rectangle at a screen position. true or nil and a reason string x integer y integer width number height number invalid_argument a number is negative too large or not finite unsupported this build has no render hook">rect</a>
+<a href="#Larp.Draw.clear" data-nav="larp.draw.clear ask the host to remove everything this mod drew. true or nil and a reason string unsupported this build has no render hook">clear</a>
+</div>
+<div class="navgroup">
+<a href="#Larp.World" data-nav="larp.world read the player and named world values. no game read hook exists yet so the loader refuses every read with unsupported. table">Larp.World</a>
+<a href="#Larp.World.player" data-nav="larp.world.player read where the player is and which way they face. table with x y z and heading or nil and a reason string unsupported this build has no game read hook">player</a>
+<a href="#Larp.World.get" data-nav="larp.world.get read one named world value that the host provides. string or nil and a reason string name string invalid_argument the name is empty or holds another character unsupported this build has no game read hook or the host has no such value">get</a>
+</div>
+<div class="navgroup">
 <a href="#Larp.Config" data-nav="larp.config read-only copy of the mod s own config.toml taken at load. it has no functions. table empty when the mod has no config.toml">Larp.Config</a>
 </div>
 <div class="navgroup">
@@ -605,6 +616,111 @@ end</code></pre></div>
 <p class="summary">Ask the host for an interaction prompt. No game hook exists yet, so nothing is drawn.</p>
 <p class="returns"><strong>Holds:</strong> table</p>
 <span class="tag perm">permission: ui.prompts</span><span class="tag cap">capability: ui.prompts</span><div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Log.info(#Larp.UI.prompts() .. &quot; prompts&quot;)</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.Draw">
+<h2>Larp.Draw</h2>
+<p class="lead">Draw text or a rectangle. No render hook exists yet, so the loader refuses every call with UNSUPPORTED; a stand-in host can record it.</p>
+<article class="entry" id="Larp.Draw.text" data-text="larp.draw.text ask the host to draw one line of text at a screen position. true or nil and a reason string text string x integer y integer size number invalid_argument the text is empty or a number is out of range or not finite limit_exceeded the text is longer than 256 bytes unsupported this build has no render hook">
+<h3><code class="sig">Larp.Draw.text</code><span class="kind">function</span></h3>
+<p class="summary">Ask the host to draw one line of text at a screen position.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>text</code></td><td>string</td><td>no</td><td>1 to 256 bytes. Empty text is refused.</td></tr>
+<tr><td><code>x</code></td><td>integer</td><td>no</td><td>Screen x, in points from the left edge.</td></tr>
+<tr><td><code>y</code></td><td>integer</td><td>no</td><td>Screen y, in points from the top edge.</td></tr>
+<tr><td><code>size</code></td><td>number</td><td>no</td><td>Font size in points, 1 to 200.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> true, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> the text is empty, or a number is out of range or not finite</li>
+<li><code>LIMIT_EXCEEDED</code> the text is longer than 256 bytes</li>
+<li><code>UNSUPPORTED</code> this build has no render hook</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Draw.text(&quot;Ticks: 3&quot;, 20, 40, 16)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Draw.rect" data-text="larp.draw.rect ask the host to draw one filled rectangle at a screen position. true or nil and a reason string x integer y integer width number height number invalid_argument a number is negative too large or not finite unsupported this build has no render hook">
+<h3><code class="sig">Larp.Draw.rect</code><span class="kind">function</span></h3>
+<p class="summary">Ask the host to draw one filled rectangle at a screen position.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>x</code></td><td>integer</td><td>no</td><td>Screen x, in points from the left edge.</td></tr>
+<tr><td><code>y</code></td><td>integer</td><td>no</td><td>Screen y, in points from the top edge.</td></tr>
+<tr><td><code>width</code></td><td>number</td><td>no</td><td>Width in points, 0 to 10000.</td></tr>
+<tr><td><code>height</code></td><td>number</td><td>no</td><td>Height in points, 0 to 10000.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> true, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> a number is negative, too large or not finite</li>
+<li><code>UNSUPPORTED</code> this build has no render hook</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Draw.rect(20, 60, 120, 8)</code></pre></div>
+</article>
+<article class="entry" id="Larp.Draw.clear" data-text="larp.draw.clear ask the host to remove everything this mod drew. true or nil and a reason string unsupported this build has no render hook">
+<h3><code class="sig">Larp.Draw.clear</code><span class="kind">function</span></h3>
+<p class="summary">Ask the host to remove everything this mod drew.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> true, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>UNSUPPORTED</code> this build has no render hook</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>Larp.Draw.clear()</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.Draw" data-text="larp.draw draw text or a rectangle. no render hook exists yet so the loader refuses every call with unsupported a stand-in host can record it. table">
+<h3>Larp.Draw</h3>
+<p class="summary">Draw text or a rectangle. No render hook exists yet, so the loader refuses every call with UNSUPPORTED; a stand-in host can record it.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local ok, why = Larp.Draw.text(&quot;Hello&quot;, 20, 40, 16)
+if not ok then
+    Larp.Log.info(why)
+end</code></pre></div>
+</article>
+</section>
+<section class="group" id="Larp.World">
+<h2>Larp.World</h2>
+<p class="lead">Read the player and named world values. No game read hook exists yet, so the loader refuses every read with UNSUPPORTED.</p>
+<article class="entry" id="Larp.World.player" data-text="larp.world.player read where the player is and which way they face. table with x y z and heading or nil and a reason string unsupported this build has no game read hook">
+<h3><code class="sig">Larp.World.player</code><span class="kind">function</span></h3>
+<p class="summary">Read where the player is and which way they face.</p>
+<p class="params-none">No parameters.</p>
+<p class="returns"><strong>Returns:</strong> table with x, y, z and heading, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>UNSUPPORTED</code> this build has no game read hook</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local player, why = Larp.World.player()
+if player then
+    Larp.Log.info(player.x .. &quot;, &quot; .. player.y)
+else
+    Larp.Log.info(why)
+end</code></pre></div>
+</article>
+<article class="entry" id="Larp.World.get" data-text="larp.world.get read one named world value that the host provides. string or nil and a reason string name string invalid_argument the name is empty or holds another character unsupported this build has no game read hook or the host has no such value">
+<h3><code class="sig">Larp.World.get</code><span class="kind">function</span></h3>
+<p class="summary">Read one named world value that the host provides.</p>
+<table class="params"><thead><tr><th>Parameter</th><th>Type</th><th>Optional</th><th>What it is</th></tr></thead><tbody>
+<tr><td><code>name</code></td><td>string</td><td>no</td><td>1 to 64 bytes, letters, digits, dots, dashes and underscores.</td></tr>
+</tbody></table>
+<p class="returns"><strong>Returns:</strong> string, or nil and a reason string</p>
+<p class="errors-head"><strong>Errors:</strong></p>
+<ul class="errors">
+<li><code>INVALID_ARGUMENT</code> the name is empty or holds another character</li>
+<li><code>UNSUPPORTED</code> this build has no game read hook, or the host has no such value</li>
+</ul>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local weather, why = Larp.World.get(&quot;weather&quot;)
+if weather then
+    Larp.Log.info(&quot;weather is &quot; .. weather)
+end</code></pre></div>
+</article>
+<article class="entry table-entry" id="Larp.World" data-text="larp.world read the player and named world values. no game read hook exists yet so the loader refuses every read with unsupported. table">
+<h3>Larp.World</h3>
+<p class="summary">Read the player and named world values. No game read hook exists yet, so the loader refuses every read with UNSUPPORTED.</p>
+<p class="returns"><strong>Holds:</strong> table</p>
+<div class="example"><button class="copy" type="button">Copy</button><pre><code>local player = Larp.World.player()
+if player then
+    Larp.Log.info(&quot;x &quot; .. player.x)
+end</code></pre></div>
 </article>
 </section>
 <section class="group" id="Larp.Config">

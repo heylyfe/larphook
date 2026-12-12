@@ -123,6 +123,12 @@ the new version starts on a reload.
 
 ## Test a mod
 
+The fastest way to see a mod run is `larphook-cli mock path/to/my-mod`. It runs
+the mod against a stand-in game, records every draw, sound, prompt, world read
+and storage write in order, answers prompts from a file of answers and moves a
+fake clock forward, so a timer due in ten seconds fires at once. It needs no
+game and no game data. See [MOCK.md](MOCK.md).
+
 1. Start with a sample. `samples/settings-menu`, `samples/event-loop` and
    `samples/asset-permission` each show one thing and unload cleanly. To make
    your own without typing the boilerplate:
@@ -151,10 +157,13 @@ the new version starts on a reload.
    payload, `--reload` proves hot reload, and the exit code says whether the
    run was clean. See [TESTING_YOUR_MOD.md](TESTING_YOUR_MOD.md).
 
-4. Run the real runtime in a test. The recording backends are the default:
-   `larphook_host::audio::NullAudio` records every call and plays nothing, and
-   `larphook_host::ui::NullUi` records prompts and draws nothing. Use
-   `ScriptHost::with_audio` and `with_ui` to pass your own recorder.
+4. Run the real runtime in a test. The default backends are the null ones:
+   `larphook_host::audio::NullAudio` records every call and plays nothing,
+   `larphook_host::ui::NullUi` records prompts and draws nothing,
+   `larphook_host::draw::NullDraw` refuses every draw and
+   `larphook_host::world::NullWorld` refuses every world read, because no
+   render or read hook exists. Use `ScriptHost::with_audio`, `with_ui`,
+   `with_draw` and `with_world` to pass your own recorder.
    `crates/larphook-runtime/tests/samples.rs` shows a full load, tick, reload
    and shutdown check.
 5. Set `hot_reload = true` in `compatibility.toml`, start LarpCity, then save

@@ -1,0 +1,3 @@
+# One prompt answer per line, used in order by `larphook-cli mock --answers`.
+# Lines that start with # and empty lines are skipped.
+open

@@ -17,11 +17,15 @@ use larphook_core::lifecycle::LifecycleState;
 use serde_json::Value;
 
 pub mod audio;
+pub mod draw;
 pub mod native;
 pub mod ui;
+pub mod world;
 pub use audio::{AudioCall, AudioHandle, AudioHost, AudioRequest, NullAudio};
+pub use draw::{DrawCall, DrawHost, NullDraw};
 pub use native::{GuardedPlugin, NativePlugin, NativePluginLoader, UnsupportedLoader};
 pub use ui::{NullUi, PromptHandle, PromptSpec, RegisteredPrompt, UiHost};
+pub use world::{NullWorld, PlayerView, WorldHost};
 
 pub type RequestId = u64;
 

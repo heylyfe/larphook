@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod doctor;
+mod mock;
 mod run;
 
 use clap::{Parser, Subcommand};
@@ -70,6 +71,30 @@ enum Command {
         /// Load this mod with a stand-in native plugin that panics.
         #[arg(long)]
         simulate_panic: Option<String>,
+    },
+    /// Run one mod folder against a stand-in game and print what it did.
+    Mock {
+        /// The mod folder, which holds `mod.toml`.
+        folder: PathBuf,
+        /// Seconds of fake mod time to run. One jump: a due timer fires once.
+        #[arg(long, default_value_t = 10)]
+        seconds: u64,
+        /// Where storage and config live. Defaults to `<folder>/.larphook-mock`,
+        /// so a second run sees what the first wrote.
+        #[arg(long)]
+        state: Option<PathBuf>,
+        /// One prompt answer per line, used in order.
+        #[arg(long)]
+        answers: Option<PathBuf>,
+        /// World values: `weather = "rain"` and a `[player]` table.
+        #[arg(long)]
+        values: Option<PathBuf>,
+        /// Also write the log to this file.
+        #[arg(long)]
+        log: Option<PathBuf>,
+        /// Fire this framework event after the mod loads.
+        #[arg(long)]
+        event: Option<String>,
     },
     /// Write a ready Lua mod from a template. Never overwrites a file.
     New {
@@ -187,6 +212,25 @@ fn main() -> ExitCode {
                     simulate_panic,
                 },
             );
+        }
+        Command::Mock {
+            folder,
+            seconds,
+            state,
+            answers,
+            values,
+            log,
+            event,
+        } => {
+            return mock::run(mock::MockOptions {
+                folder,
+                seconds,
+                state,
+                answers,
+                values,
+                log,
+                event,
+            });
         }
         Command::New { id, dir } => new_mod(&layout, &id, &dir),
         Command::Mods(command) => mods(&layout, command),
