@@ -20,7 +20,7 @@ pub mod audio;
 pub mod native;
 pub mod ui;
 pub use audio::{AudioCall, AudioHandle, AudioHost, AudioRequest, NullAudio};
-pub use native::{NativePlugin, NativePluginLoader, UnsupportedLoader};
+pub use native::{GuardedPlugin, NativePlugin, NativePluginLoader, UnsupportedLoader};
 pub use ui::{NullUi, PromptHandle, PromptSpec, RegisteredPrompt, UiHost};
 
 pub type RequestId = u64;
