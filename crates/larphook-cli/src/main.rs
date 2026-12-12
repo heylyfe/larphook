@@ -13,6 +13,7 @@ mod ls;
 mod mock;
 mod package_state;
 mod run;
+mod trust;
 
 use clap::{Parser, Subcommand};
 use larphook_core::paths::{Layout, validate_mod_id};
@@ -139,6 +140,9 @@ enum Command {
     },
     #[command(subcommand)]
     Mods(ModsCommand),
+    /// Read and change the keys the loader trusts.
+    #[command(subcommand)]
+    Trust(TrustCommand),
     #[command(subcommand)]
     Create(CreateCommand),
     /// Show every package, its signature and permissions, and why it would not load.
@@ -203,6 +207,29 @@ enum ModsCommand {
         /// A label to remember the key by.
         #[arg(long, default_value = "")]
         label: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum TrustCommand {
+    /// Show each trusted key with its fingerprint and the day it was added.
+    List {
+        /// Print JSON with a fixed shape, for scripts.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Trust one key, from a public key file or from hex or base64 text.
+    Add {
+        /// A public key file, 64 hex characters, or base64 text of 32 bytes.
+        key: String,
+        /// Create the trust store without asking, for scripts.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Stop trusting one key, by fingerprint.
+    Remove {
+        /// The fingerprint, or its start, as `trust list` prints it.
+        fingerprint: String,
     },
 }
 
@@ -296,6 +323,18 @@ fn main() -> ExitCode {
         })
         .map_err(Into::into),
         Command::Uninstall { id } => install::uninstall(&cli.root, &id).map_err(Into::into),
+        Command::Trust(command) => match command {
+            TrustCommand::List { json } => trust::list(&cli.root, json).map_err(Into::into),
+            TrustCommand::Add { key, yes } => trust::add(trust::AddOptions {
+                root: cli.root.clone(),
+                key,
+                yes,
+            })
+            .map_err(Into::into),
+            TrustCommand::Remove { fingerprint } => {
+                trust::remove(&cli.root, &fingerprint).map_err(Into::into)
+            }
+        },
         Command::New { id, dir } => new_mod(&layout, &id, &dir),
         Command::Mods(command) => mods(&layout, command),
         Command::Create(command) => create(command),
@@ -643,7 +682,7 @@ fn mods(layout: &Layout, command: ModsCommand) -> Result<(), Box<dyn std::error:
             } else {
                 label
             };
-            if store.add(&key, &label) {
+            if store.add(&key, &label, &trust::today()) {
                 store.save(&path)?;
                 println!("trusted key {} in {}", key.key_id(), path.display());
             } else {

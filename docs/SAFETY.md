@@ -126,6 +126,24 @@ is not running. They write under `<Larp>/mods/LarpHook/` and nowhere else:
 Both refuse before writing when a check fails. Neither starts the game, loads a
 mod script, or changes `config.toml`, `trusted-keys.toml` or the log.
 
+## The trust store
+
+The trust store is `<Larp>/mods/LarpHook/trusted-keys.toml`: the list of
+ed25519 public keys the loader accepts a signature from. The loader reads it at
+start and on every reload. It holds no secret: each entry is a key id, 32
+public bytes, an optional name and the day it was added.
+
+`larphook-cli trust list` reads it and writes nothing.
+
+`larphook-cli trust add` and `trust remove` change that one file and nothing
+else. `add` parses the key first and refuses bytes that are not an ed25519
+point, so a typo cannot become a trusted key. `remove` reads every installed
+package first and says plainly which ones are signed by that key and will
+report as `unknown key` (or, with `signature = "require"`, will not load).
+
+Saving writes a temporary file next to the store and moves it into place in
+one step, so an interrupted write leaves the old store intact.
+
 ## Rules for a new block
 
 1. Prefer safe code. A new block needs a reason that this list can state in one

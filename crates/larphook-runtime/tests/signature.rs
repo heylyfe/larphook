@@ -74,7 +74,7 @@ fn run(layout: Layout) -> Runtime {
 
 fn trust(layout: &Layout, key: &SigningKey) {
     let mut store = TrustStore::default();
-    assert!(store.add(&key.verifying_key(), "test author"));
+    assert!(store.add(&key.verifying_key(), "test author", ""));
     store.save(&layout.trust_store_path()).unwrap();
 }
 

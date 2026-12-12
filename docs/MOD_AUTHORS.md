@@ -217,6 +217,25 @@ the code is safe.
 A user can set `signature = "warn"` or `"require"` in `compatibility.toml`.
 `require` refuses an unsigned package, an unknown key and a changed file.
 
+### Which key signs my mod
+
+A signature carries one key id: the first 16 hex digits of the SHA-256 of the
+public key. `larphook-cli trust list` prints it as the fingerprint, and a
+player who trusts that key sees `trusted (0123456789abcdef)` in `ls`. Any other
+key shows `unknown key`.
+
+Publish the fingerprint with the package, and give the public key file a name
+a player can type. Then one command fixes it:
+
+```text
+larphook-cli trust add you.my-mod.pub
+```
+
+`trust add` takes a public key file, or the key as 64 hex characters, or base64
+of the same 32 bytes. It checks that the bytes are an ed25519 key before it
+writes anything, and it refuses a key that is already trusted. Use one signing
+key for all your packages: one entry then trusts every package you sign.
+
 ## Check your package before you ship
 
 `larphook-cli ls` reads every package in a Larp folder and says what each one
