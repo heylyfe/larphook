@@ -4,6 +4,7 @@
 //! capabilities stay off until an adapter for that exact build is present.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
@@ -56,11 +57,46 @@ pub fn sha256_reader(mut reader: impl Read) -> LarpResult<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// What to do with a package whose signature is missing or wrong.
+///
+/// Set in `compatibility.toml` as `signature = "off" | "warn" | "require"`.
+/// The default is `warn`, so an unsigned package still loads and leaves one
+/// line in the log.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignaturePolicy {
+    /// Do not check signatures at all.
+    Off,
+    /// Load the package and log one line when it is not trusted.
+    #[default]
+    Warn,
+    /// Refuse a package that is unsigned, signed by an unknown key or changed.
+    Require,
+}
+
+impl SignaturePolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Warn => "warn",
+            Self::Require => "require",
+        }
+    }
+}
+
+impl fmt::Display for SignaturePolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// The compatibility manifest shipped beside the framework.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompatibilityManifest {
     pub schema_version: u32,
+    #[serde(default)]
+    pub signature: SignaturePolicy,
     pub build: BuildSection,
     #[serde(default)]
     pub capabilities: BTreeMap<String, bool>,
@@ -261,6 +297,33 @@ vehicle_management = false
         host.capabilities.insert("ui.overlay");
         let report = manifest.check(&host);
         assert!(report.capabilities.has("ui.overlay"));
+    }
+
+    #[test]
+    fn the_signature_policy_defaults_to_warn_and_parses_each_value() {
+        let manifest = CompatibilityManifest::parse(MANIFEST).unwrap();
+        assert_eq!(manifest.signature, SignaturePolicy::Warn);
+        for (text, expected) in [
+            ("off", SignaturePolicy::Off),
+            ("warn", SignaturePolicy::Warn),
+            ("require", SignaturePolicy::Require),
+        ] {
+            let with_policy = MANIFEST.replace(
+                "schema_version = 1",
+                &format!("schema_version = 1\nsignature = \"{text}\""),
+            );
+            assert_eq!(
+                CompatibilityManifest::parse(&with_policy)
+                    .unwrap()
+                    .signature,
+                expected
+            );
+        }
+        let bad = MANIFEST.replace(
+            "schema_version = 1",
+            "schema_version = 1\nsignature = \"maybe\"",
+        );
+        assert!(CompatibilityManifest::parse(&bad).is_err());
     }
 
     #[test]
