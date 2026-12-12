@@ -1,0 +1,168 @@
+# Mod authors: start here
+
+This page is the short guide. The long reference is
+[API_REFERENCE.md](API_REFERENCE.md), and [MOD_AUTHOR_GUIDE.md](MOD_AUTHOR_GUIDE.md)
+has more detail on packages and signing.
+
+## Folder layout
+
+A mod is one folder:
+
+```text
+my-mod/
+  mod.toml          required, the manifest
+  main.lua          the script named by entry
+  config.toml       optional, read once and given to Lua as Larp.Config
+  assets/           optional files the mod may read
+  README.md         optional
+```
+
+Copy the folder into `Larp/mods/LarpHook/packages/` and start LarpCity. The
+folder name does not matter; the `id` in `mod.toml` does.
+
+```text
+Larp/
+  bin/larp.exe
+  mods/LarpHook.dll
+  mods/LarpHook/config.toml
+  mods/LarpHook/compatibility.toml
+  mods/LarpHook/trusted-keys.toml
+  mods/LarpHook/packages/<your mod>/
+  mods/LarpHook/data/<your mod id>/   written by Larp.Storage
+  mods/LarpHook/logs/larphook.log
+```
+
+## `mod.toml`
+
+```toml
+schema_version = 1
+
+[mod]
+id = "you.my-mod"            # lowercase letters, digits, . - _ ; at most 64
+name = "My Mod"
+version = "1.0.0"
+author = "Your name"
+description = "One sentence"
+type = "lua"                 # "lua" or "native"
+entry = "main.lua"
+
+[compatibility]
+larphook = ">=0.2.0, <1.0.0"
+
+[permissions]
+storage = true
+input = false
+ui = false
+network = false
+assets = false
+audio = false
+"ui.prompts" = false
+```
+
+Rules that produce a clear refusal:
+
+- `type` is required. A Lua entry must end in `.lua`; a native entry must end
+  in `.dll` or `.asi`.
+- `entry` is relative and may not leave the package folder.
+- `[dependencies]`, `[optional_dependencies]` and `[conflicts]` use mod ids and
+  version ranges such as `^1.0.0`.
+- Unknown keys are refused, so a typo cannot silently disable a setting.
+
+## Permissions
+
+Every permission is off unless `mod.toml` asks for it.
+
+| Permission | Lets the mod | Also needs |
+|---|---|---|
+| `storage` | `Larp.Storage` read and write | nothing; on by default in new manifests |
+| `assets` | `Larp.Assets.read` and `size` on files it ships | `assets = true` in `compatibility.toml` |
+| `audio` | `Larp.Audio.play`, `stop`, `setMasterVolume` | `audio = true` in `compatibility.toml`; the game has no audio hook, so nothing is heard |
+| `ui.prompts` | `Larp.UI.prompt` and `removePrompt` | `ui.prompts = true` in `compatibility.toml`; the null backend draws nothing |
+| `input` | Nothing today | `input.keyboard`, which no build provides yet |
+| `ui` | Nothing today | `ui.overlay`, which no build provides yet |
+| `network` | Nothing today | `security.allow_network_access = true` in `config.toml`; there is no network call |
+
+Ask only for what you use. `larphook-cli doctor --root <Larp>` names each
+package and shows a `FAIL` when a permission is not allowed by
+`compatibility.toml`.
+
+## API
+
+All calls are on the script thread and none blocks the game.
+
+| Table | Calls |
+|---|---|
+| `Larp.System` | `hasCapability(name)`, `capabilities()`, `version()`, `lifecycle()` |
+| `Larp.Log` | `info`, `warn`, `error`, `debug`, `trace`; `print` goes to `info` |
+| `Larp.Events` | `on(name, function)` returns a handle; `off(handle)` |
+| `Larp.Timer` | `after(ms, fn)`, `every(ms, fn)`, `cancel(token)` |
+| `Larp.Storage` | `set(key, string)`, `get(key)`, `remove(key)`; files live in `data/<id>/` |
+| `Larp.Assets` | `read(name)` returns bytes or `nil, "CODE: reason"`; `size(name)` |
+| `Larp.Audio` | `play(name, opts)`, `stop(handle)`, `setMasterVolume(v)`, `masterVolume()` |
+| `Larp.UI` | `prompt{label, distance, on_activate}`, `removePrompt(id)`, `prompts()` |
+| `Larp.Config` | The package's `config.toml`, read once at load |
+| `Larp.Diagnostics` | `info()` returns module id, counts of errors, timers, subscriptions, sounds, prompts |
+| `Larp.OnUnload` | `Larp.OnUnload(function() ... end)`; one callback, runs at reload and exit |
+
+Events emitted today: `framework.ready`, `framework.lifecycle`,
+`framework.shutdown`, `mod.enabled`, `mod.reloaded`, `mod.error`. Names such as
+`game.ready`, `world.*`, `frame.update` and `input.*` are declared but never
+emitted until a verified host hook exists.
+
+`Larp.OnUnload` is the place to cancel timers, unsubscribe and save. An error in
+it is logged and does not stop the unload. The old script's callback runs after
+the new version starts on a reload.
+
+## Test a mod
+
+1. Start with a sample. `samples/settings-menu`, `samples/event-loop` and
+   `samples/asset-permission` each show one thing and unload cleanly.
+2. Check the package without the game:
+
+   ```text
+   larphook-cli mods validate path/to/my-mod
+   ```
+
+3. Run the real runtime in a test. The recording backends are the default:
+   `larphook_host::audio::NullAudio` records every call and plays nothing, and
+   `larphook_host::ui::NullUi` records prompts and draws nothing. Use
+   `ScriptHost::with_audio` and `with_ui` to pass your own recorder.
+   `crates/larphook-runtime/tests/samples.rs` shows a full load, tick, reload
+   and shutdown check.
+4. Start LarpCity with `development_mode = true` in `config.toml`, then save a
+   file. The mod reloads after 150 ms of quiet. Deleting the package folder
+   unloads it.
+5. Read the log: `mods/LarpHook/logs/larphook.log`. Every refusal is one line
+   with the mod name, the file, the reason and `To fix: ...`, then the error
+   code in brackets. `larphook-cli doctor` shows the last log lines too.
+
+## Pack and sign
+
+```text
+larphook-cli mods pack path/to/my-mod --output you.my-mod-1.0.0.larpmod
+larphook-cli mods keygen --key my-signing.key --label "Your name"
+larphook-cli mods sign you.my-mod-1.0.0.larpmod --key my-signing.key
+larphook-cli mods trust my-signing.pub
+```
+
+Keep the private key out of the package and out of version control. A signature
+covers the path and SHA-256 of every shipped file; change one file and the
+signature no longer matches. A signature proves who made the package, not that
+the code is safe.
+
+A user can set `signature = "warn"` or `"require"` in `compatibility.toml`.
+`require` refuses an unsigned package, an unknown key and a changed file.
+
+## What cannot be done yet
+
+The game does not allow these, and no API pretends otherwise:
+
+- Read the keyboard or mouse (`input.keyboard`).
+- Draw an overlay or a menu (`ui.overlay`).
+- Read the player position, the camera, vehicles or world entities.
+- Draw a model or an image. `Larp.Assets` reads bytes; it does not render them.
+- Play a sound. `Larp.Audio` records calls; the game has no audio hook.
+- Use the network. There is no network call, and the permission is refused by
+  default.
+- Run code after the process is gone. A native plugin panic is caught, but an
+  illegal instruction or a hard fault still kills the game.
