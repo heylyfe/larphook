@@ -2,6 +2,11 @@
 # A different executable hash keeps every game capability disabled.
 schema_version = 1
 
+# Signed packages: "off", "warn" (default) or "require". "require" refuses a
+# package that is unsigned, signed by an unknown key or changed after signing.
+# Trusted keys live in trusted-keys.toml beside this file.
+signature = "warn"
+
 [build]
 release = "v1.3.1-amd-rc.4"
 architecture = "x86_64"
