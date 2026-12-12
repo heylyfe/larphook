@@ -1,0 +1,15 @@
+[package]
+name = "larphook-fuzz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Seeded fuzz harnesses for the package reader and the manifest parser"
+
+[dependencies]
+larphook-packages.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true
