@@ -1,0 +1,4 @@
+        after.text
+    );
+    assert!(!after.text.contains("trusted ("), "{}", after.text);
+}
