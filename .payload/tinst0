@@ -1,0 +1,147 @@
+//! `larphook-cli install` and `uninstall`: one package in, one package out.
+//!
+//! Every test runs the real binary against a temporary Larp folder, because
+//! that is what a player types.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+struct Run {
+    text: String,
+    code: i32,
+}
+
+fn cli(args: &[&str]) -> Run {
+    run(args, None)
+}
+
+/// One run, with these bytes on standard input. `None` closes it at once, so
+/// a question gets no answer.
+fn run(args: &[&str], stdin: Option<&str>) -> Run {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_larphook-cli"));
+    command.args(args);
+    command.stdin(if stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    command.stdout(Stdio::piped());
+    command.stderr(Stdio::piped());
+    let mut child = command.spawn().expect("the cli binary runs");
+    if let Some(text) = stdin {
+        let mut pipe = child.stdin.take().expect("piped stdin");
+        pipe.write_all(text.as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().expect("the cli binary finishes");
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Run {
+        text,
+        code: output.status.code().unwrap_or(-1),
+    }
+}
+
+/// A Larp folder with an empty packages folder.
+fn larp(dir: &Path) -> PathBuf {
+    let root = dir.join("Larp");
+    fs::create_dir_all(root.join("mods/LarpHook/packages")).unwrap();
+    root
+}
+
+fn packages(root: &Path) -> PathBuf {
+    root.join("mods/LarpHook/packages")
+}
+
+fn installed(root: &Path, id: &str) -> PathBuf {
+    packages(root).join(id)
+}
+
+/// `compatibility.toml` that refuses every package without a trusted signature.
+fn require_signatures(root: &Path) {
+    fs::write(
+        root.join("mods/LarpHook/compatibility.toml"),
+        "schema_version = 1\nsignature = \"require\"\n\n[build]\nrelease = \"LarpCity 1.0\"\narchitecture = \"x64\"\nadapter_version = \"0.1.0\"\n",
+    )
+    .unwrap();
+}
+
+/// A mod folder to pack. `extra_permissions` is appended to `[permissions]`.
+fn mod_folder(dir: &Path, id: &str, version: &str, extra_permissions: &str) -> PathBuf {
+    let folder = dir.join(format!("{id}-{version}"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("mod.toml"),
+        format!(
+            "schema_version = 1\n\n[mod]\nid = \"{id}\"\nname = \"Example Mod\"\nversion = \"{version}\"\nauthor = \"test\"\ndescription = \"test mod\"\ntype = \"lua\"\nentry = \"main.lua\"\n\n[compatibility]\nlarphook = \">=0.5.0, <1.0.0\"\n\n[permissions]\nstorage = true\nassets = true\n{extra_permissions}\n"
+        ),
+    )
+    .unwrap();
+    fs::write(folder.join("main.lua"), "Larp.Log.info(\"hello\")\n").unwrap();
+    folder
+}
+
+/// Pack a folder into a `.larpmod` next to it.
+fn pack(folder: &Path) -> PathBuf {
+    let output = folder.with_extension("larpmod");
+    let run = cli(&[
+        "mods",
+        "pack",
+        &folder.display().to_string(),
+        "--output",
+        &output.display().to_string(),
+    ]);
+    assert_eq!(run.code, 0, "pack failed: {}", run.text);
+    output
+}
+
+fn keygen(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
+    let key = dir.join(format!("{name}.key"));
+    let public = dir.join(format!("{name}.pub"));
+    let run = cli(&[
+        "mods",
+        "keygen",
+        "--key",
+        &key.display().to_string(),
+        "--public",
+        &public.display().to_string(),
+    ]);
+    assert_eq!(run.code, 0, "keygen failed: {}", run.text);
+    (key, public)
+}
+
+fn sign(file: &Path, key: &Path) {
+    let run = cli(&[
+        "mods",
+        "sign",
+        &file.display().to_string(),
+        "--key",
+        &key.display().to_string(),
+    ]);
+    assert_eq!(run.code, 0, "sign failed: {}", run.text);
+}
+
+fn trust(root: &Path, public: &Path) {
+    let run = cli(&[
+        "--root",
+        &root.display().to_string(),
+        "mods",
+        "trust",
+        &public.display().to_string(),
+    ]);
+    assert_eq!(run.code, 0, "trust failed: {}", run.text);
+}
+
+fn install(root: &Path, file: &Path, extra: &[&str]) -> Run {
+    let mut args = vec![
+        "--root".to_owned(),
+        root.display().to_string(),
+        "install".to_owned(),
+        file.display().to_string(),
+    ];
+    args.extend(extra.iter().map(|value| value.to_string()));
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    cli(&borrowed)
+}
+
