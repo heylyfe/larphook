@@ -1,0 +1,40 @@
+name: API page
+
+# Publishes one generated page on GitHub Pages. It runs on main only.
+# The site folder holds docs/api.html as api.html and as index.html, and no
+# other file of the repository.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Publish the API page
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the site folder
+        run: |
+          mkdir -p _site
+          cp docs/api.html _site/api.html
+          cp docs/api.html _site/index.html
+          ls -l _site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

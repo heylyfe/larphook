@@ -24,6 +24,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
+      - name: API page is current
+        run: |
+          cargo run -q -p larphook-lua --bin larphook-apidoc
+          git diff --exit-code -- docs/api.html
       - name: Build cdylib and CLI
         run: cargo build --workspace --release -p larphook-dll -p larphook-cli
       - name: C ABI layout

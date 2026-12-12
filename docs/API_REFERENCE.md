@@ -1,5 +1,10 @@
 # API reference
 
+Every Lua name is also on one page with a filter box and a copy button:
+[api.html](api.html). That page is generated from
+`crates/larphook-lua/src/api.rs`, and a test fails when the page and the Lua
+state disagree.
+
 ## Lua (API version 1)
 
 Global table `Larp`. `Larp.API_VERSION` is `1`. All calls are made on the script
@@ -145,7 +150,7 @@ the mod, so the new values arrive with the next load.
 ### `Larp.Diagnostics.info()`
 
 `mod_id`, `version`, `api_version`, `errors`, `timers`, `subscriptions`,
-`sounds`, `prompts`, `capabilities` (array).
+`capabilities` (array).
 
 ### Not implemented (blocked or future)
 
