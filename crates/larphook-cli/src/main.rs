@@ -595,7 +595,10 @@ fn new_mod(layout: &Layout, id: &str, dir: &Path) -> Result<(), Box<dyn std::err
     }
     fs::create_dir_all(&target)?;
     write_new(&target.join("mod.toml"), &lua_manifest(id))?;
-    write_new(&target.join("main.lua"), &LUA_TEMPLATE.replace("__ID__", id))?;
+    write_new(
+        &target.join("main.lua"),
+        &LUA_TEMPLATE.replace("__ID__", id),
+    )?;
     write_new(&target.join("README.md"), &lua_readme(id))?;
     println!("created {id} at {}", target.display());
     println!("  mod.toml, main.lua and README.md are ready; no file was overwritten");
