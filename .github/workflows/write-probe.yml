@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   probe:
-    if: ${{ !contains(github.event.head_commit.message, 'probe') }}
+    if: ${{ !contains(github.event.head_commit.message, '[bot-push]') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -19,5 +19,5 @@ jobs:
           git config user.email "bot@users.noreply.github.com"
           echo "probe $(date -u +%FT%TZ)" > probe.txt
           git add probe.txt
-          git commit -m "probe [skip ci]"
+          git commit -m "probe [bot-push]"
           git push
