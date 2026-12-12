@@ -116,6 +116,21 @@ fn a_good_install_has_no_failures_and_no_warnings() {
 }
 
 #[test]
+fn the_log_line_reports_the_path_size_and_rotation() {
+    let install = good_install("log-size");
+    let report = examine(&Layout::new(&install.root), false);
+    let log = report
+        .checks
+        .iter()
+        .find(|check| check.area == "log")
+        .expect("a log check");
+    assert!(log.detail.contains("larphook.log"), "{:?}", log);
+    assert!(log.detail.contains("bytes"), "{:?}", log);
+    assert!(log.detail.contains("4 MiB"), "{:?}", log);
+    assert!(log.detail.contains("keeps 3 old file(s)"), "{:?}", log);
+}
+
+#[test]
 fn a_missing_executable_is_a_failure_with_a_fix() {
     let install = good_install("no-exe");
     fs::remove_file(install.root.join("bin/larp.exe")).unwrap();

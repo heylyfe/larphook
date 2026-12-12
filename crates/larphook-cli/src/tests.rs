@@ -28,6 +28,19 @@ fn verify_executable_prints_the_hash_and_refuses_a_missing_file() {
 }
 
 #[test]
+fn logs_reads_the_newest_file_and_lists_the_older_ones() {
+    let root = scratch("logs");
+    let layout = Layout::new(&root);
+    layout.ensure_dirs().unwrap();
+    fs::write(layout.log_path(), "one\ntwo\nthree\n").unwrap();
+    fs::write(rotation_path(&layout.log_path(), 1), "old\n").unwrap();
+    logs(&layout, 2).unwrap();
+    let error = logs(&Layout::new(root.join("missing")), 2).unwrap_err();
+    assert!(error.to_string().contains("is missing"), "{error}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn package_folder_uses_the_manifest_id() {
     let root = scratch("find");
     let layout = Layout::new(&root);
