@@ -14,7 +14,10 @@
 
 ## What exists
 
-- 11-crate workspace, 206 automated tests.
+- 11-crate workspace, 223 automated tests.
+- Executable hash pinning (`exe_hash` in `compatibility.toml`,
+  `larphook-cli verify-executable`) and a native plugin panic guard, both
+  tested without the game.
 - `LarpHook.dll` cdylib with minimal `DllMain`, clean shutdown signal and
   `LarpHook_GetAPI`.
 - Compatibility manifest for `v1.3.1-amd-rc.4` with game capabilities off.
@@ -30,7 +33,9 @@
 - Native packages load only with `security.allow_native_packages = true`.
   LarpHook calls `LarpHook_PluginInit` and `LarpHook_PluginShutdown`; the
   `LoadLibraryW` loader ran on Windows x64 with the example DLL; loading inside
-  the game is not tested (Linux tests use a mock).
+  the game is not tested (Linux tests use a mock). A panic in a call is caught
+  and the plugin is marked failed; an illegal instruction or hard fault still
+  kills the process.
 - Native plugins placed directly in `mods\` still start their own thread and
   resolve `LarpHook_GetAPI` themselves.
 - Lua isolation is a safety limit, not a security boundary.
