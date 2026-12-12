@@ -534,14 +534,16 @@ fn pack_folder(folder: &Path, output: &Path) -> Result<(), Box<dyn std::error::E
                 stack.push(path);
                 continue;
             }
-            let relative = path.strip_prefix(folder)?.to_string_lossy().replace('\\', "/");
+            let relative = path
+                .strip_prefix(folder)?
+                .to_string_lossy()
+                .replace('\\', "/");
             if relative.starts_with(".git/") || relative == ".DS_Store" {
                 continue;
             }
-            let name = relative.replace('\\', "/");
             let mut content = Vec::new();
             File::open(&path)?.read_to_end(&mut content)?;
-            zip.start_file(name, options)?;
+            zip.start_file(relative, options)?;
             zip.write_all(&content)?;
             count += 1;
             if count > 4096 {
