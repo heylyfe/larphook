@@ -1,0 +1,16 @@
+schema_version = 1
+
+[mod]
+id = "sample.settings-menu"
+name = "Settings Menu"
+version = "1.0.0"
+author = "LarpHook"
+description = "Keeps a player setting in Storage, with defaults from Config"
+type = "lua"
+entry = "main.lua"
+
+[compatibility]
+larphook = ">=0.2.0, <1.0.0"
+
+[permissions]
+storage = true
