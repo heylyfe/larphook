@@ -35,6 +35,29 @@ pub mod api;
 pub mod api_page;
 pub mod site;
 
+thread_local! {
+    /// The mod whose Lua code is running on this thread. A host that records
+    /// calls reads it, so each line can name the mod that made the call.
+    static CURRENT_MOD: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The mod whose Lua code is running on this thread, or `None` outside a mod.
+///
+/// A host is shared by every mod, so this is how it tells them apart. It is set
+/// while one mod's code runs, and put back before the next mod gets a turn.
+pub fn current_mod_id() -> Option<String> {
+    CURRENT_MOD.with(|slot| slot.borrow().clone())
+}
+
+/// Run `body` with `id` as the current mod, then put back the mod that was
+/// current before. A nested call puts back the outer mod.
+fn with_mod<R>(id: &str, body: impl FnOnce() -> R) -> R {
+    let previous = CURRENT_MOD.with(|slot| slot.replace(Some(id.to_owned())));
+    let result = body();
+    CURRENT_MOD.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
 /// The Lua API version. A mod may test `Larp.API_VERSION`.
 pub const API_VERSION: u64 = 1;
 /// Largest source file accepted for a mod entry point.
@@ -1196,7 +1219,7 @@ impl ModScript {
             .unwrap_or("main.lua")
             .to_owned();
         self.reset_fuel();
-        let result = self.lua.load(&source).set_name(name).exec();
+        let result = with_mod(&self.id, || self.lua.load(&source).set_name(name).exec());
         result.map_err(|error| self.record_error(&error))
     }
 
@@ -1213,7 +1236,7 @@ impl ModScript {
             return false;
         };
         self.reset_fuel();
-        if let Err(error) = callback.call::<()>(()) {
+        if let Err(error) = with_mod(&self.id, || callback.call::<()>(())) {
             self.record_error(&error);
         }
         true
@@ -1222,7 +1245,7 @@ impl ModScript {
     /// Run callbacks for prompts the host reports as activated. Returns the
     /// number of callbacks run.
     pub fn pump_prompts(&mut self) -> usize {
-        let activated = self.ui.take_activated();
+        let activated = with_mod(&self.id, || self.ui.take_activated());
         let mut ran = 0;
         for handle in activated {
             // Find the callback while the map is borrowed, then release the
@@ -1236,7 +1259,7 @@ impl ModScript {
             };
             let Some(callback) = callback else { continue };
             self.reset_fuel();
-            if let Err(error) = callback.call::<()>(()) {
+            if let Err(error) = with_mod(&self.id, || callback.call::<()>(())) {
                 self.record_error(&error);
             }
             ran += 1;
@@ -1259,7 +1282,7 @@ impl ModScript {
             let Some(function) = function else { continue };
             let payload = json_to_lua(&self.lua, &event.payload).unwrap_or(Value::Nil);
             self.reset_fuel();
-            if let Err(error) = function.call::<()>(payload) {
+            if let Err(error) = with_mod(&self.id, || function.call::<()>(payload)) {
                 self.record_error(&error);
             }
             ran += 1;
@@ -1348,6 +1371,13 @@ impl ModScript {
     /// back everything it changed. A failing callback is logged and does not
     /// stop the rest of the unload.
     pub fn unload(&mut self, bus: &EventBus) {
+        let id = self.id.clone();
+        with_mod(&id, || self.unload_effects(bus));
+    }
+
+    /// Remove every timer, subscription, prompt and sound of this mod, after
+    /// its `Larp.OnUnload` callback.
+    fn unload_effects(&mut self, bus: &EventBus) {
         self.run_unload_callback();
         if let Some(key) = self.on_frame.borrow_mut().take() {
             let _ = self.lua.remove_registry_value(key);
@@ -1387,7 +1417,7 @@ impl ModScript {
         let Some(key) = key else { return };
         if let Ok(function) = self.lua.registry_value::<Function>(&key) {
             self.reset_fuel();
-            if let Err(error) = function.call::<()>(()) {
+            if let Err(error) = with_mod(&self.id, || function.call::<()>(())) {
                 let failure = ScriptFailure::from_lua(&error);
                 self.logger.log(
                     LogLevel::Error,
@@ -1596,7 +1626,7 @@ fn invoke(
         return Ok(());
     };
     fuel.set(limit);
-    match function.call::<()>(()) {
+    match with_mod(mod_id, || function.call::<()>(())) {
         Ok(()) => Ok(()),
         Err(error) => {
             let failure = ScriptFailure::from_lua(&error);

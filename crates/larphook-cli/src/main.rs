@@ -72,10 +72,12 @@ enum Command {
         #[arg(long)]
         simulate_panic: Option<String>,
     },
-    /// Run one mod folder against a stand-in game and print what it did.
+    /// Run one or more mod folders against a stand-in game and print what they did.
     Mock {
-        /// The mod folder, which holds `mod.toml`.
-        folder: PathBuf,
+        /// The mod folders, each of which holds `mod.toml`. Give several to run
+        /// them together in one session.
+        #[arg(required = true, value_name = "FOLDER")]
+        folders: Vec<PathBuf>,
         /// How many frames to run. Overrides `--seconds`.
         #[arg(long)]
         frames: Option<u64>,
@@ -226,7 +228,7 @@ fn main() -> ExitCode {
             );
         }
         Command::Mock {
-            folder,
+            folders,
             frames,
             seconds,
             step_ms,
@@ -239,7 +241,7 @@ fn main() -> ExitCode {
             event,
         } => {
             return mock::run(mock::MockOptions {
-                folder,
+                folders,
                 frames,
                 seconds,
                 step_ms,
