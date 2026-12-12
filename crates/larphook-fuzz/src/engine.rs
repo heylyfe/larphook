@@ -5,7 +5,7 @@ use std::sync::Once;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::{hex, mutate, Report, Seed};
+use crate::{Report, Seed, hex, mutate};
 
 /// Run `target` on mutated seeds until the deadline.
 ///

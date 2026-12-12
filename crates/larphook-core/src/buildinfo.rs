@@ -14,8 +14,15 @@ use sha2::{Digest, Sha256};
 
 use crate::capabilities::CapabilitySet;
 use crate::error::{ErrorCode, LarpError, LarpResult};
+use crate::text;
 
 pub const SCHEMA_VERSION: u32 = 1;
+/// Largest `compatibility.toml` accepted, in bytes.
+pub const MAX_COMPATIBILITY_BYTES: usize = 64 * 1024;
+/// Most capability flags a manifest may set.
+pub const MAX_CAPABILITIES: usize = 64;
+/// Longest build field accepted, in bytes.
+pub const MAX_BUILD_FIELD_BYTES: usize = 200;
 
 /// What this build is and what it is attached to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -274,8 +281,9 @@ pub struct CompatibilityReport {
 }
 
 impl CompatibilityManifest {
-    pub fn parse(text: &str) -> LarpResult<Self> {
-        let manifest: Self = toml::from_str(text).map_err(|error| {
+    pub fn parse(source: &str) -> LarpResult<Self> {
+        text::guard("compatibility.toml", source, MAX_COMPATIBILITY_BYTES)?;
+        let manifest: Self = toml::from_str(source).map_err(|error| {
             LarpError::new(
                 ErrorCode::ManifestInvalid,
                 format!("compatibility: {error}"),
@@ -295,6 +303,30 @@ impl CompatibilityManifest {
             return Err(LarpError::new(
                 ErrorCode::ManifestInvalid,
                 "compatibility [build] needs release and architecture",
+            ));
+        }
+        for (field, value) in [
+            ("release", &manifest.build.release),
+            ("architecture", &manifest.build.architecture),
+            ("adapter_version", &manifest.build.adapter_version),
+            ("executable_sha256", &manifest.build.executable_sha256),
+        ] {
+            if value.len() > MAX_BUILD_FIELD_BYTES {
+                return Err(LarpError::new(
+                    ErrorCode::LimitExceeded,
+                    format!(
+                        "compatibility [build] {field} is longer than {MAX_BUILD_FIELD_BYTES} characters"
+                    ),
+                ));
+            }
+        }
+        if manifest.capabilities.len() > MAX_CAPABILITIES {
+            return Err(LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "compatibility lists {} capability flags, the limit is {MAX_CAPABILITIES}",
+                    manifest.capabilities.len()
+                ),
             ));
         }
         if !(1..=1024).contains(&manifest.logging.max_file_size_mb) {

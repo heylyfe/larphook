@@ -94,6 +94,8 @@ required. On Linux (no game) the same commands build and test every crate.
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md): what is real, blocked or missing
 - [docs/GAME_SUPPORT_CHECKLIST.md](docs/GAME_SUPPORT_CHECKLIST.md): what a game build needs before it is supported
 - [docs/SECURITY.md](docs/SECURITY.md): trust model and limits
+- [docs/SAFETY.md](docs/SAFETY.md): every unsafe block, one line each, and the count guard
+- [docs/SUPPLY.md](docs/SUPPLY.md): dependency licence, duplicate and advisory policy
 - [docs/TEST_REPORT.md](docs/TEST_REPORT.md): tests, benchmarks, what was not run
 - [PROGRESS.md](PROGRESS.md): milestone state and next steps
 

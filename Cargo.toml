@@ -12,10 +12,11 @@ members = [
     "crates/larphook-win",
     "crates/larphook-dll",
     "crates/larphook-cli",
+    "crates/larphook-fuzz",
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false

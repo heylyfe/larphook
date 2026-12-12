@@ -12,12 +12,46 @@
 - **The game and its files are never modified.** No proxy DLL, no executable
   replacement, no asset edits, no memory writes.
 
+## Limits for files a stranger wrote
+
+Every input below is checked before it is parsed or written. A refusal is one
+sentence with a stable error code, and a refused archive leaves no file in
+`packages/`.
+
+| Input | Checked limit |
+|---|---|
+| `.larpmod` entries | 4,096 entries |
+| one unpacked file | 64 MiB |
+| one unpacked archive | 256 MiB |
+| one entry path | 512 bytes total, 255 bytes per part |
+| `mod.toml` | 32 KiB |
+| bracket nesting in any TOML | 32 |
+| `signature.toml` | 1 MiB, 4,096 signed files |
+| `trusted-keys.toml` | 1 MiB, 256 keys |
+| `compatibility.toml` | 64 KiB, 64 capability flags |
+| `config.toml` | 64 KiB |
+| one asset through `Larp.Assets.read` | 64 MiB, name 512 bytes |
+| `mod.toml` fields | name 80, description 1000, author 200, entry 260, version range 200, 64 dependencies per table |
+| signature or trust-store hex | key 32 bytes, signature 64 bytes |
+| `build` fields in `compatibility.toml` | 200 bytes each |
+
+A TOML file that is too large, holds a NUL byte or nests brackets past the
+limit is refused before the parser touches it. A signature path must stay
+inside the package.
+
 ## What the framework refuses
 
 - Path traversal, absolute paths, drive letters, backslashes and NUL bytes in
   package entries, entries and storage keys.
-- Symbolic-link entries in `.larpmod` archives.
+- Symbolic-link entries in `.larpmod` archives, and symbolic-link assets.
+- Duplicate entry names, including names that differ only by case, a name used
+  as both a file and a folder, and one entry inside another file.
+- Names that end a part with a dot or a space, and names Windows reserves
+  (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`).
 - Archives above 4,096 files, 64 MiB per file or 256 MiB total.
+- A `mod.toml`, `signature.toml` or trust store over its limit, a deeply nested
+  table, a signature blob of the wrong length, and a signature that lists one
+  file twice.
 - Native packages in `packages/` unless `security.allow_native_packages = true`.
   Such code is not sandboxed: loading it runs code in the game process.
 - Network permission unless the user enables it, and there is no network API.

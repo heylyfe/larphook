@@ -8,7 +8,7 @@
 
 use std::io::Write;
 
-use crate::{read_manifest, read_package, Seed};
+use crate::{Seed, read_manifest, read_package};
 
 fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -91,8 +91,12 @@ pub fn package_seeds() -> Vec<Seed> {
             name: "deep-manifest",
             bytes: zip(&[(
                 "mod.toml",
-                format!("schema_version = 1\ndeep = {}{}", "[".repeat(64), "]".repeat(64))
-                    .as_bytes(),
+                format!(
+                    "schema_version = 1\ndeep = {}{}",
+                    "[".repeat(64),
+                    "]".repeat(64)
+                )
+                .as_bytes(),
             )]),
         },
         Seed {

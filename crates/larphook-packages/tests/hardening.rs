@@ -5,8 +5,8 @@
 use std::fs;
 use std::io::Write;
 
-use larphook_packages::archive::{ArchiveLimits, Installer};
 use larphook_packages::ErrorCode;
+use larphook_packages::archive::{ArchiveLimits, Installer};
 use zip::write::SimpleFileOptions;
 
 fn limits() -> ArchiveLimits {
@@ -62,7 +62,10 @@ fn refused(entries: &[(&str, &[u8])], want: &str) -> String {
 #[test]
 fn a_path_that_escapes_is_refused() {
     refused(&[("mod.toml", MANIFEST), ("../evil.lua", b"x")], "escapes");
-    refused(&[("mod.toml", MANIFEST), ("a/../../evil.lua", b"x")], "escapes");
+    refused(
+        &[("mod.toml", MANIFEST), ("a/../../evil.lua", b"x")],
+        "escapes",
+    );
 }
 
 #[test]

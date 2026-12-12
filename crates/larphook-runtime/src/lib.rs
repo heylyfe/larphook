@@ -903,7 +903,7 @@ fn load_compatibility(
     logger: &Logger,
 ) -> LarpResult<Option<CompatibilityManifest>> {
     let path = layout.larphook_dir().join("compatibility.toml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    if !path.exists() {
         logger.log(
             LogLevel::Info,
             "host",
@@ -915,7 +915,13 @@ fn load_compatibility(
             ),
         );
         return Ok(None);
-    };
+    }
+    // A file a stranger could write is size-checked before it is parsed.
+    let text = larphook_core::text::read(
+        &path,
+        "compatibility.toml",
+        larphook_core::buildinfo::MAX_COMPATIBILITY_BYTES as u64,
+    )?;
     let manifest = CompatibilityManifest::parse(&text)?;
     Ok(Some(manifest))
 }

@@ -16,6 +16,7 @@
 //! The private key is stored only in the file the signer names. It is never
 //! printed, and [`SigningKey`] hides it in its `Debug` output.
 
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::Write;
@@ -30,6 +31,8 @@ use zip::ZipArchive;
 
 use larphook_core::buildinfo::{SignaturePolicy, sha256_file, sha256_reader};
 use larphook_core::error::{ErrorCode, LarpError, LarpResult};
+use larphook_core::paths::safe_join;
+use larphook_core::text;
 
 /// The signature block inside a package, at the archive root.
 pub const SIGNATURE_FILE: &str = "signature.toml";
@@ -39,6 +42,18 @@ pub const SIGNATURE_SCHEMA_VERSION: u32 = 1;
 pub const ALGORITHM: &str = "ed25519";
 const KEY_FILE_SCHEMA_VERSION: u32 = 1;
 const PAYLOAD_HEADER: &[u8] = b"larphook-package-files-v1\n";
+/// Largest `signature.toml`, in bytes.
+pub const MAX_SIGNATURE_BYTES: usize = 1024 * 1024;
+/// Most files one signature may cover. It matches the archive file limit.
+pub const MAX_SIGNED_FILES: usize = 4096;
+/// Longest path a signature or trust store may name, in bytes.
+pub const MAX_PATH_BYTES: usize = 512;
+/// Largest trust store, in bytes.
+pub const MAX_TRUST_STORE_BYTES: usize = 1024 * 1024;
+/// Most keys one trust store may hold.
+pub const MAX_TRUSTED_KEYS: usize = 256;
+/// Longest key label, in bytes.
+pub const MAX_LABEL_BYTES: usize = 120;
 /// Files that are not part of the signature: the signature itself and the
 /// user-editable config.
 const UNSIGNED_FILES: [&str; 2] = [SIGNATURE_FILE, "config.toml"];
@@ -80,8 +95,9 @@ impl SignatureBlock {
         }
     }
 
-    pub fn parse(text: &str) -> LarpResult<Self> {
-        let block: Self = toml::from_str(text).map_err(|error| {
+    pub fn parse(source: &str) -> LarpResult<Self> {
+        text::guard(SIGNATURE_FILE, source, MAX_SIGNATURE_BYTES)?;
+        let block: Self = toml::from_str(source).map_err(|error| {
             LarpError::new(
                 ErrorCode::ManifestInvalid,
                 format!("signature.toml: {error}"),
@@ -92,9 +108,11 @@ impl SignatureBlock {
     }
 
     pub fn load(path: &Path) -> LarpResult<Self> {
-        let text = fs::read_to_string(path)
-            .map_err(LarpError::io(format!("could not read {}", path.display())))?;
-        Self::parse(&text)
+        let source =
+            text::read(path, SIGNATURE_FILE, MAX_SIGNATURE_BYTES as u64).map_err(|error| {
+                LarpError::new(error.code, format!("{}: {}", path.display(), error.message))
+            })?;
+        Self::parse(&source)
     }
 
     pub fn to_toml(&self) -> LarpResult<String> {
@@ -123,8 +141,39 @@ impl SignatureBlock {
                 format!("signature.toml uses {}, not {ALGORITHM}", self.algorithm),
             ));
         }
+        if self.key_id.is_empty() || self.key_id.len() > 32 {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                "signature.toml key_id must be 1 to 32 hex characters".to_owned(),
+            ));
+        }
         from_hex(&self.public_key, 32, "public key")?;
         from_hex(&self.signature, 64, "signature")?;
+        if self.files.len() > MAX_SIGNED_FILES {
+            return Err(LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "signature.toml covers {} files, the limit is {MAX_SIGNED_FILES}",
+                    self.files.len()
+                ),
+            ));
+        }
+        let mut seen = HashSet::new();
+        for file in &self.files {
+            check_signed_path(&file.path)?;
+            if !is_sha256(&file.sha256) {
+                return Err(LarpError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!("signature.toml has an invalid SHA-256 for {}", file.path),
+                ));
+            }
+            if !seen.insert(file.path.as_str()) {
+                return Err(LarpError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!("signature.toml lists {} more than once", file.path),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -145,21 +194,36 @@ impl SignatureBlock {
                 ),
             ));
         }
-        let mut signed = self.files.clone();
-        signed.sort();
-        let mut present = files.to_vec();
-        present.sort();
-        for file in &present {
-            if !signed.iter().any(|known| known.path == file.path) {
+        // A map keeps the check linear. A hostile package with thousands of
+        // entries must not turn verification into a quadratic loop.
+        let mut present: BTreeMap<&str, &str> = BTreeMap::new();
+        for file in files {
+            if present
+                .insert(file.path.as_str(), file.sha256.as_str())
+                .is_some()
+            {
                 return Err(LarpError::new(
                     ErrorCode::ManifestInvalid,
-                    format!("file {} is not covered by the signature", file.path),
+                    format!("file {} appears more than once", file.path),
                 ));
             }
         }
-        for file in &signed {
-            match present.iter().find(|found| found.path == file.path) {
-                Some(found) if found.sha256 != file.sha256 => {
+        let signed: BTreeMap<&str, &str> = self
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.sha256.as_str()))
+            .collect();
+        for path in present.keys() {
+            if !signed.contains_key(path) {
+                return Err(LarpError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!("file {path} is not covered by the signature"),
+                ));
+            }
+        }
+        for file in &self.files {
+            match present.get(file.path.as_str()) {
+                Some(found) if *found != file.sha256 => {
                     return Err(LarpError::new(
                         ErrorCode::ManifestInvalid,
                         format!("file {} does not match the signed hash", file.path),
@@ -265,8 +329,10 @@ impl SigningKey {
         )
     }
 
-    pub fn from_secret_file(text: &str) -> LarpResult<Self> {
-        let file: SecretKeyFile = toml::from_str(text).map_err(|error| {
+    pub fn from_secret_file(source: &str) -> LarpResult<Self> {
+        text::guard("signing key", source, 8 * 1024)
+            .map_err(|error| LarpError::new(ErrorCode::InvalidArgument, error.message))?;
+        let file: SecretKeyFile = toml::from_str(source).map_err(|error| {
             LarpError::new(ErrorCode::InvalidArgument, format!("signing key: {error}"))
         })?;
         if file.schema_version != KEY_FILE_SCHEMA_VERSION {
@@ -385,8 +451,10 @@ impl VerifyingKey {
         )
     }
 
-    pub fn from_public_file(text: &str) -> LarpResult<Self> {
-        let file: PublicKeyFile = toml::from_str(text).map_err(|error| {
+    pub fn from_public_file(source: &str) -> LarpResult<Self> {
+        text::guard("public key", source, 8 * 1024)
+            .map_err(|error| LarpError::new(ErrorCode::InvalidArgument, error.message))?;
+        let file: PublicKeyFile = toml::from_str(source).map_err(|error| {
             LarpError::new(ErrorCode::InvalidArgument, format!("public key: {error}"))
         })?;
         if file.schema_version != KEY_FILE_SCHEMA_VERSION {
@@ -480,28 +548,82 @@ pub struct TrustedKey {
 }
 
 impl TrustStore {
-    pub fn parse(text: &str) -> LarpResult<Self> {
-        let store: Self = toml::from_str(text).map_err(|error| {
+    pub fn parse(source: &str) -> LarpResult<Self> {
+        text::guard(TRUST_STORE_FILE, source, MAX_TRUST_STORE_BYTES)?;
+        let store: Self = toml::from_str(source).map_err(|error| {
             LarpError::new(
                 ErrorCode::ManifestInvalid,
                 format!("{TRUST_STORE_FILE}: {error}"),
             )
         })?;
+        store.validate()?;
         Ok(store)
+    }
+
+    fn validate(&self) -> LarpResult<()> {
+        if self.schema_version != 1 {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!("{TRUST_STORE_FILE} schema {} is not 1", self.schema_version),
+            ));
+        }
+        if self.keys.len() > MAX_TRUSTED_KEYS {
+            return Err(LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "{TRUST_STORE_FILE} holds {} keys, the limit is {MAX_TRUSTED_KEYS}",
+                    self.keys.len()
+                ),
+            ));
+        }
+        let mut seen = HashSet::new();
+        for key in &self.keys {
+            if key.key_id.is_empty() || key.key_id.len() > 32 {
+                return Err(LarpError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!("{TRUST_STORE_FILE} has a key_id that is not 1 to 32 hex characters"),
+                ));
+            }
+            if key.label.len() > MAX_LABEL_BYTES {
+                return Err(LarpError::new(
+                    ErrorCode::LimitExceeded,
+                    format!("{TRUST_STORE_FILE} has a label longer than {MAX_LABEL_BYTES} bytes"),
+                ));
+            }
+            from_hex(&key.public_key, 32, "trusted public key").map_err(|error| {
+                LarpError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!("{TRUST_STORE_FILE}: {}", error.message),
+                )
+            })?;
+            if !seen.insert(key.key_id.as_str()) {
+                return Err(LarpError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!("{TRUST_STORE_FILE} lists key {} more than once", key.key_id),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Load the store. A missing file is an empty store; a broken file is
     /// reported and treated as empty, so a bad edit cannot stop startup.
     pub fn load(path: &Path) -> (Self, Option<String>) {
-        match fs::read_to_string(path) {
-            Ok(text) => match Self::parse(&text) {
+        if fs::metadata(path).is_err() {
+            return (Self::default(), None);
+        }
+        match text::read(path, TRUST_STORE_FILE, MAX_TRUST_STORE_BYTES as u64) {
+            Ok(source) => match Self::parse(&source) {
                 Ok(store) => (store, None),
                 Err(error) => (
                     Self::default(),
                     Some(format!("{}: using an empty trust store", error.message)),
                 ),
             },
-            Err(_) => (Self::default(), None),
+            Err(error) => (
+                Self::default(),
+                Some(format!("{}: using an empty trust store", error.message)),
+            ),
         }
     }
 
@@ -612,6 +734,16 @@ pub fn archive_files(archive_path: &Path) -> LarpResult<Vec<FileHash>> {
             format!("not a ZIP archive: {error}"),
         )
     })?;
+    if archive.len() > MAX_SIGNED_FILES {
+        return Err(LarpError::new(
+            ErrorCode::LimitExceeded,
+            format!(
+                "archive has {} entries, the limit is {MAX_SIGNED_FILES}",
+                archive.len()
+            ),
+        ));
+    }
+    let mut seen = HashSet::new();
     let mut files = Vec::new();
     for index in 0..archive.len() {
         let mut entry = archive
@@ -621,8 +753,17 @@ pub fn archive_files(archive_path: &Path) -> LarpResult<Vec<FileHash>> {
             continue;
         }
         let name = entry.name().to_owned();
+        check_signed_path(&name)?;
         if is_unsigned(&name) {
             continue;
+        }
+        if !seen.insert(name.to_ascii_lowercase()) {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!(
+                    "archive has more than one entry named {name} (names are compared without case)"
+                ),
+            ));
         }
         let sha256 = sha256_reader(&mut entry)?;
         files.push(FileHash { path: name, sha256 });
@@ -633,6 +774,30 @@ pub fn archive_files(archive_path: &Path) -> LarpResult<Vec<FileHash>> {
 
 fn is_unsigned(path: &str) -> bool {
     UNSIGNED_FILES.contains(&path)
+}
+
+/// A signature may only name a path inside the package, and only a short one.
+fn check_signed_path(path: &str) -> LarpResult<()> {
+    if path.is_empty() || path.len() > MAX_PATH_BYTES {
+        return Err(LarpError::new(
+            ErrorCode::ManifestInvalid,
+            format!("signature path must be 1 to {MAX_PATH_BYTES} bytes, got {path:?}"),
+        ));
+    }
+    safe_join(Path::new("."), path).map_err(|error| {
+        LarpError::new(
+            ErrorCode::ManifestInvalid,
+            format!(
+                "signature path {path} is not inside the package: {}",
+                error.message
+            ),
+        )
+    })?;
+    Ok(())
+}
+
+fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 // ---- Verify and sign --------------------------------------------------------
@@ -710,13 +875,32 @@ pub fn verify_path(path: &Path, trust: &TrustStore) -> SignatureState {
 fn archive_signature(archive_path: &Path) -> Option<LarpResult<SignatureBlock>> {
     let file = File::open(archive_path).ok()?;
     let mut archive = ZipArchive::new(file).ok()?;
-    let mut entry = archive.by_name(SIGNATURE_FILE).ok()?;
+    let entry = archive.by_name(SIGNATURE_FILE).ok()?;
+    if entry.size() > MAX_SIGNATURE_BYTES as u64 {
+        return Some(Err(LarpError::new(
+            ErrorCode::LimitExceeded,
+            format!(
+                "signature.toml is {} bytes, the limit is {MAX_SIGNATURE_BYTES}",
+                entry.size()
+            ),
+        )));
+    }
     let mut text = String::new();
     use std::io::Read;
-    if entry.read_to_string(&mut text).is_err() {
+    if entry
+        .take(MAX_SIGNATURE_BYTES as u64 + 1)
+        .read_to_string(&mut text)
+        .is_err()
+    {
         return Some(Err(LarpError::new(
             ErrorCode::ManifestInvalid,
             "signature.toml is not text",
+        )));
+    }
+    if text.len() > MAX_SIGNATURE_BYTES {
+        return Some(Err(LarpError::new(
+            ErrorCode::LimitExceeded,
+            format!("signature.toml is larger than {MAX_SIGNATURE_BYTES} bytes"),
         )));
     }
     Some(SignatureBlock::parse(&text))

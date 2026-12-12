@@ -4,6 +4,7 @@
 //! staging folder first, is validated there, and only then replaces the old
 //! version, which is kept as a backup.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,20 @@ use larphook_core::error::{ErrorCode, LarpError, LarpResult};
 use larphook_core::paths::safe_join;
 
 use crate::manifest::ModManifest;
+
+/// Largest `mod.toml` inside a package, in bytes. The manifest parser applies
+/// the same limit, so this check only makes the refusal come before the read.
+pub const MAX_MANIFEST_BYTES: usize = 32 * 1024;
+/// Longest archive path accepted, in bytes.
+pub const MAX_PATH_BYTES: usize = 512;
+/// Longest single path part accepted, in bytes.
+const MAX_PART_BYTES: usize = 255;
+/// Names that Windows reserves for devices. A file with one of these names
+/// either fails to write or writes to the device, so a package may not use one.
+const RESERVED_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
 
 /// Hard limits applied before and during extraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,16 +120,16 @@ impl Installer {
             has_manifest: false,
         };
         let mut manifest_text = None;
+        let mut guard = EntryGuard::default();
         for index in 0..archive.len() {
             let entry = archive
                 .by_index(index)
                 .map_err(|error| LarpError::new(ErrorCode::ManifestInvalid, error.to_string()))?;
             let name = entry.name().to_owned();
+            guard.accept(&name, entry.is_dir())?;
             if entry.is_dir() {
-                validate_entry_name(&name)?;
                 continue;
             }
-            validate_entry_name(&name)?;
             if is_symlink(entry.unix_mode()) {
                 return Err(LarpError::new(
                     ErrorCode::PermissionDenied,
@@ -144,13 +159,28 @@ impl Installer {
             }
             if name == "mod.toml" {
                 info.has_manifest = true;
+                if entry.size() > MAX_MANIFEST_BYTES as u64 {
+                    return Err(LarpError::new(
+                        ErrorCode::LimitExceeded,
+                        format!(
+                            "mod.toml is {} bytes, the limit is {MAX_MANIFEST_BYTES}",
+                            entry.size()
+                        ),
+                    ));
+                }
                 let mut text = String::new();
                 entry
-                    .take(64 * 1024)
+                    .take(MAX_MANIFEST_BYTES as u64 + 1)
                     .read_to_string(&mut text)
                     .map_err(|error| {
                         LarpError::new(ErrorCode::ManifestInvalid, error.to_string())
                     })?;
+                if text.len() > MAX_MANIFEST_BYTES {
+                    return Err(LarpError::new(
+                        ErrorCode::LimitExceeded,
+                        format!("mod.toml is larger than {MAX_MANIFEST_BYTES} bytes"),
+                    ));
+                }
                 manifest_text = Some(text);
             }
         }
@@ -254,12 +284,13 @@ impl Installer {
             destination.display()
         )))?;
         let mut written = 0u64;
+        let mut guard = EntryGuard::default();
         for index in 0..archive.len() {
             let mut entry = archive
                 .by_index(index)
                 .map_err(|error| LarpError::new(ErrorCode::ManifestInvalid, error.to_string()))?;
             let name = entry.name().to_owned();
-            validate_entry_name(&name)?;
+            guard.accept(&name, entry.is_dir())?;
             if is_symlink(entry.unix_mode()) {
                 return Err(LarpError::new(
                     ErrorCode::PermissionDenied,
@@ -403,11 +434,125 @@ fn is_symlink(mode: Option<u32>) -> bool {
     mode.is_some_and(|mode| mode & 0o170000 == 0o120000)
 }
 
+/// `safe_join` refuses `..`, absolute paths, drive letters and backslashes.
+/// The other checks refuse names that are legal on Linux but unsafe or
+/// ambiguous on Windows, and names longer than the limits.
 fn validate_entry_name(name: &str) -> LarpResult<()> {
     if name.is_empty() {
         return Err(LarpError::invalid("archive entry has an empty name"));
     }
-    safe_join(Path::new("."), name).map(|_| ())
+    safe_join(Path::new("."), name)?;
+    if name.len() > MAX_PATH_BYTES {
+        return Err(LarpError::new(
+            ErrorCode::LimitExceeded,
+            format!(
+                "archive path {} is {} bytes, the limit is {MAX_PATH_BYTES}",
+                short(name),
+                name.len()
+            ),
+        ));
+    }
+    for part in name.trim_end_matches('/').split('/') {
+        if part.is_empty() {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!("archive entry {} has an empty path part", short(name)),
+            ));
+        }
+        if part.len() > MAX_PART_BYTES {
+            return Err(LarpError::new(
+                ErrorCode::LimitExceeded,
+                format!(
+                    "archive entry {} has a part longer than {MAX_PART_BYTES} bytes",
+                    short(name)
+                ),
+            ));
+        }
+        if part.ends_with('.') || part.ends_with(' ') {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!(
+                    "archive entry {} has a part that ends with a dot or a space",
+                    short(name)
+                ),
+            ));
+        }
+        let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
+        if RESERVED_NAMES.contains(&stem.as_str()) {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!(
+                    "archive entry {} uses the reserved Windows name {stem}",
+                    short(name)
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A short form for a message about a long path.
+fn short(name: &str) -> String {
+    if name.len() <= 80 {
+        return name.to_owned();
+    }
+    let mut end = 80;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &name[..end])
+}
+
+/// Names already seen in one archive, so duplicates and file/folder clashes
+/// are refused before a single byte is written.
+#[derive(Default)]
+struct EntryGuard {
+    files: BTreeSet<String>,
+    folders: BTreeSet<String>,
+}
+
+impl EntryGuard {
+    /// `name` must already be validated by `validate_entry_name`.
+    fn accept(&mut self, name: &str, is_dir: bool) -> LarpResult<()> {
+        validate_entry_name(name)?;
+        let key = name.trim_end_matches('/').to_ascii_lowercase();
+        let mut prefix = String::new();
+        let mut parts: Vec<&str> = key.split('/').collect();
+        parts.pop();
+        for part in parts {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(part);
+            if self.files.contains(&prefix) {
+                return Err(LarpError::new(
+                    ErrorCode::ManifestInvalid,
+                    format!("archive entry {} is inside the file {prefix}", short(name)),
+                ));
+            }
+        }
+        let (same, other) = if is_dir {
+            (&mut self.folders, &self.files)
+        } else {
+            (&mut self.files, &self.folders)
+        };
+        if other.contains(&key) {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!("archive entry {} is both a file and a folder", short(name)),
+            ));
+        }
+        if !same.insert(key) {
+            return Err(LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!(
+                    "archive has more than one entry named {} (names are compared without case)",
+                    short(name)
+                ),
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -567,6 +712,36 @@ entry = "main.lua"
         let error = installer.install(&archive, false, false).unwrap_err();
         assert_eq!(error.code, ErrorCode::PermissionDenied);
         assert!(installer.install(&archive, true, false).is_ok());
+    }
+
+    #[test]
+    fn duplicate_and_clashing_names_are_refused_before_writing() {
+        let mut guard = EntryGuard::default();
+        guard.accept("a.lua", false).unwrap();
+        let error = guard.accept("a.lua", false).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ManifestInvalid);
+        assert!(error.message.contains("more than one entry"), "{error}");
+        assert!(guard.accept("A.LUA", false).is_err(), "case variant");
+        assert!(
+            guard.accept("a.lua/deep.bin", false).is_err(),
+            "file as folder"
+        );
+        guard.accept("assets", true).unwrap();
+        assert!(guard.accept("assets", false).is_err(), "folder as file");
+        guard.accept("assets/part.glb", false).unwrap();
+    }
+
+    #[test]
+    fn names_that_are_unsafe_on_windows_are_refused() {
+        for name in ["CON", "nul.txt", "bad.", "bad ", "COM1.lua"] {
+            let error = validate_entry_name(name).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ManifestInvalid, "{name}");
+        }
+        let long = "a".repeat(MAX_PATH_BYTES + 1);
+        assert_eq!(
+            validate_entry_name(&long).unwrap_err().code,
+            ErrorCode::LimitExceeded
+        );
     }
 
     #[test]

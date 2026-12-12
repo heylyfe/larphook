@@ -61,17 +61,20 @@ pub fn read(path: &Path, what: &str, max_bytes: u64) -> LarpResult<String> {
     }
     let mut text = String::new();
     File::open(path)
-        .map_err(LarpError::io(format!("could not read {what} {}", path.display())))?
+        .map_err(LarpError::io(format!(
+            "could not read {what} {}",
+            path.display()
+        )))?
         .take(max_bytes + 1)
         .read_to_string(&mut text)
-        .map_err(LarpError::io(format!("could not read {what} {}", path.display())))?;
+        .map_err(LarpError::io(format!(
+            "could not read {what} {}",
+            path.display()
+        )))?;
     if text.len() as u64 > max_bytes {
         return Err(LarpError::new(
             ErrorCode::LimitExceeded,
-            format!(
-                "{what} {} is larger than {max_bytes} bytes",
-                path.display()
-            ),
+            format!("{what} {} is larger than {max_bytes} bytes", path.display()),
         ));
     }
     Ok(text)
@@ -133,7 +136,12 @@ mod tests {
 
     #[test]
     fn a_small_file_passes() {
-        guard("mod.toml", "schema_version = 1\n[mod]\nname = \"[x]\"\n", 128).unwrap();
+        guard(
+            "mod.toml",
+            "schema_version = 1\n[mod]\nname = \"[x]\"\n",
+            128,
+        )
+        .unwrap();
     }
 
     #[test]
