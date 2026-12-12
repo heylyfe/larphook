@@ -1,0 +1,130 @@
+    if let Err(error) = manifest.check_permissions(
+        config.security.allow_native_packages,
+        config.security.allow_network_access,
+    ) {
+        entry.loads = false;
+        entry.reason = Some(without_id_prefix(manifest.id(), &error.message).to_owned());
+    }
+    entry
+}
+
+/// Read every entry of the packages folder, in name order.
+fn read_entries(layout: &Layout) -> std::io::Result<Vec<Entry>> {
+    let policy = signature_policy(layout);
+    let trust = read_trust(layout);
+    let config = read_config(layout);
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(layout.packages_dir())?.flatten() {
+        paths.push(entry.path());
+    }
+    paths.sort();
+    let mut entries = Vec::new();
+    for path in paths {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        if path.is_dir() {
+            entries.push(read_folder(&name, &path, policy, &trust, &config));
+        } else if name.to_ascii_lowercase().ends_with(".larpmod") {
+            entries.push(read_archive(&name, &path, policy, &trust, &config));
+        }
+    }
+    Ok(entries)
+}
+
+fn print_plain(layout: &Layout, policy: SignaturePolicy, config: &Config, entries: &[Entry]) {
+    println!("packages in {}", layout.packages_dir().display());
+    println!(
+        "policy: signature = \"{}\", network = {}, native = {}",
+        policy_word(policy),
+        if config.security.allow_network_access {
+            "on"
+        } else {
+            "off"
+        },
+        if config.security.allow_native_packages {
+            "on"
+        } else {
+            "off"
+        }
+    );
+    for entry in entries {
+        println!();
+        match (&entry.id, &entry.name, &entry.version) {
+            (Some(id), Some(name), Some(version)) => println!("{id}  \"{name}\" {version}"),
+            _ => println!("{}", entry.folder),
+        }
+        if let Some(loader) = &entry.loader {
+            println!("  loader API   {loader}");
+        }
+        if let Some((_, Some(key))) = &entry.signature {
+            let state = entry
+                .signature
+                .as_ref()
+                .map(|(state, _)| state.as_str())
+                .unwrap_or_default();
+            println!("  signature    {state} ({key})");
+        } else if let Some((state, _)) = &entry.signature {
+            println!("  signature    {state}");
+        }
+        if !entry.permissions.is_empty() {
+            println!("  permissions  {}", entry.permissions.join(", "));
+        }
+        println!("  loads now    {}", if entry.loads { "yes" } else { "no" });
+        if let Some(reason) = &entry.reason {
+            println!("  reason       {reason}");
+        }
+    }
+    let refused = entries.iter().filter(|entry| !entry.loads).count();
+    println!();
+    println!(
+        "{} package(s): {} would load, {refused} would not",
+        entries.len(),
+        entries.len() - refused
+    );
+}
+
+fn print_json(
+    layout: &Layout,
+    policy: SignaturePolicy,
+    config: &Config,
+    entries: &[Entry],
+) -> String {
+    let refused = entries.iter().filter(|entry| !entry.loads).count();
+    let document = json!({
+        "root": layout.root().display().to_string(),
+        "packages_dir": layout.packages_dir().display().to_string(),
+        "policy": {
+            "signature": policy_word(policy),
+            "allow_network": config.security.allow_network_access,
+            "allow_native": config.security.allow_native_packages,
+        },
+        "packages": entries.iter().map(Entry::to_json).collect::<Vec<_>>(),
+        "summary": {
+            "total": entries.len(),
+            "loads": entries.len() - refused,
+            "refused": refused,
+        },
+    });
+    serde_json::to_string_pretty(&document).unwrap_or_else(|_| "{}".to_owned())
+}
+
+/// `larphook-cli ls`: print every package and why it would not load.
+///
+/// Exit code 0 when every package would load, 2 when at least one would not,
+/// so a script can use it as a check.
+pub fn run(options: Options) -> ExitCode {
+    let layout = Layout::new(&options.root);
+    let entries = match read_entries(&layout) {
+        Ok(entries) => entries,
+        Err(error) => {
+            eprintln!(
+                "larphook-cli: cannot read {}: {error}",
+                layout.packages_dir().display()
+            );
+            return ExitCode::from(2);
+        }
+    };
+    let policy = signature_policy(&layout);
