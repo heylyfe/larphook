@@ -1,0 +1,15 @@
+            "removed {}  \"{}\" {}",
+            manifest.id(),
+            manifest.r#mod.name,
+            manifest.r#mod.version
+        ),
+        None => println!("removed {id}"),
+    }
+    println!("  folder       {}", folder.display());
+    if storage_removed {
+        println!("  storage      {}", storage.display());
+    } else {
+        println!("  storage      none");
+    }
+    Ok(())
+}
