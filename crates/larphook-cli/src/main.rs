@@ -211,7 +211,10 @@ fn logs(layout: &Layout, tail: usize) -> Result<(), Box<dyn std::error::Error>> 
         .into());
     }
     let text = fs::read_to_string(&newest)?;
-    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
     let start = lines.len().saturating_sub(tail);
     println!(
         "{} ({} lines, {} bytes)",
