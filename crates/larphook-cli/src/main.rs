@@ -13,7 +13,10 @@ use larphook_core::capabilities::{self, CapabilitySet};
 use larphook_core::config::Config;
 use larphook_core::paths::{Layout, validate_mod_id};
 use larphook_packages::resolver::Candidate;
-use larphook_packages::{ArchiveLimits, Installer, ModManifest, ModType, resolve};
+use larphook_packages::{
+    ArchiveLimits, Installer, ModManifest, ModType, SigningKey, TrustStore, VerifyingKey, resolve,
+    sign_archive, sign_folder, verify_path,
+};
 use semver::Version;
 
 #[derive(Parser)]
@@ -70,6 +73,34 @@ enum ModsCommand {
     Rollback { id: String },
     /// Ask a running game to reload a Lua mod (needs development_mode = true).
     Reload { id: String },
+    /// Make a new ed25519 signing key and its public key file.
+    Keygen {
+        /// Where to write the private key. Keep it out of every package.
+        #[arg(long, default_value = "larphook-signing.key")]
+        key: PathBuf,
+        /// Where to write the public key file.
+        #[arg(long)]
+        public: Option<PathBuf>,
+        /// A label for the public key, for example your name.
+        #[arg(long, default_value = "")]
+        label: String,
+    },
+    /// Sign a package folder or a .larpmod archive.
+    Sign {
+        file: PathBuf,
+        /// The private key to sign with.
+        #[arg(long, default_value = "larphook-signing.key")]
+        key: PathBuf,
+    },
+    /// Check a package signature against the local trust store.
+    Verify { file: PathBuf },
+    /// Add an author's public key to the local trust store.
+    Trust {
+        public_key: PathBuf,
+        /// A label to remember the key by.
+        #[arg(long, default_value = "")]
+        label: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -403,6 +434,79 @@ fn mods(layout: &Layout, command: ModsCommand) -> Result<(), Box<dyn std::error:
                 Installer::new(layout.packages_dir(), ArchiveLimits::default()).rollback(&id)?;
             println!("restored {id} to {}", path.display());
         }
+        ModsCommand::Keygen { key, public, label } => {
+            if key.exists() {
+                return Err(format!(
+                    "{} already exists: refusing to overwrite a signing key",
+                    key.display()
+                )
+                .into());
+            }
+            let signing = SigningKey::generate();
+            let public = public.unwrap_or_else(|| key.with_extension("pub"));
+            signing.write_secret_file(&key)?;
+            signing.write_public_file(&public, &label)?;
+            println!(
+                "created key {} (private: {}, public: {})",
+                signing.key_id(),
+                key.display(),
+                public.display()
+            );
+            println!(
+                "keep {} private: anyone who has it can sign packages in your name",
+                key.display()
+            );
+        }
+        ModsCommand::Sign { file, key } => {
+            let signing = SigningKey::load_secret_file(&key)?;
+            let block = if file.is_dir() {
+                sign_folder(&file, &signing)?
+            } else {
+                sign_archive(&file, &signing)?
+            };
+            println!(
+                "signed {} with key {}: {} file(s) covered",
+                file.display(),
+                block.key_id,
+                block.files.len()
+            );
+        }
+        ModsCommand::Verify { file } => {
+            let trust = match fs::read_to_string(layout.trust_store_path()) {
+                Ok(text) => TrustStore::parse(&text)?,
+                Err(_) => TrustStore::default(),
+            };
+            let state = verify_path(&file, &trust);
+            println!("{}: {}", file.display(), state.describe());
+            if !state.is_trusted() {
+                return Err(format!(
+                    "{} is not a trusted package; {} sets the policy",
+                    file.display(),
+                    layout.larphook_dir().join("compatibility.toml").display()
+                )
+                .into());
+            }
+            println!("key {} is trusted", state.key_id().unwrap_or_default());
+        }
+        ModsCommand::Trust { public_key, label } => {
+            let key = VerifyingKey::load_file(&public_key)?;
+            let path = layout.trust_store_path();
+            let (mut store, problem) = TrustStore::load(&path);
+            if let Some(problem) = problem {
+                eprintln!("warning: {problem}");
+            }
+            let label = if label.is_empty() {
+                public_key.display().to_string()
+            } else {
+                label
+            };
+            if store.add(&key, &label) {
+                store.save(&path)?;
+                println!("trusted key {} in {}", key.key_id(), path.display());
+            } else {
+                println!("key {} is already trusted", key.key_id());
+            }
+        }
         ModsCommand::Reload { id } => {
             validate_mod_id(&id)?;
             if !layout.packages_dir().join(&id).is_dir() {
@@ -430,10 +534,7 @@ fn pack_folder(folder: &Path, output: &Path) -> Result<(), Box<dyn std::error::E
                 stack.push(path);
                 continue;
             }
-            let relative = path
-                .strip_prefix(folder)?
-                .to_string_lossy()
-                .replace('\\', "/");
+            let relative = path.strip_prefix(folder)?.to_string_lossy().replace('\\', "/");
             if relative.starts_with(".git/") || relative == ".DS_Store" {
                 continue;
             }
