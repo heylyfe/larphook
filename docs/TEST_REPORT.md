@@ -145,7 +145,7 @@ framework alone. Game frame impact is unmeasured because no frame hook exists.
 
 Run this on Windows x64 with the MSVC C++ tools and the Windows SDK. Steps 1–3
 and the loader ran on Windows x64. Steps 4–6 (the game) were not completed; the
-ingame load is not tested.
+in-game load is not tested.
 
 1. Build the host DLL: `cargo build --release -p larphook-dll`. Copy
    `target\release\LarpHook.dll` and `package\mods\LarpHook\` into
