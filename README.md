@@ -83,7 +83,9 @@ required. On Linux (no game) the same commands build and test every crate.
 - [docs/UPSTREAM_ANALYSIS.md](docs/UPSTREAM_ANALYSIS.md): what the loader does, with source lines
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, threads, startup sequence
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md): Lua API and C ABI
+- [docs/MOD_AUTHORS.md](docs/MOD_AUTHORS.md): short guide for mod authors
 - [docs/MOD_AUTHOR_GUIDE.md](docs/MOD_AUTHOR_GUIDE.md): package format and examples
+- [samples/](samples/): three small mods that load, run and unload cleanly
 - [docs/MOD_LOADER_ROADMAP.md](docs/MOD_LOADER_ROADMAP.md): every loader job, done, missing or blocked
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md): what is real, blocked or missing
 - [docs/GAME_SUPPORT_CHECKLIST.md](docs/GAME_SUPPORT_CHECKLIST.md): what a game build needs before it is supported
