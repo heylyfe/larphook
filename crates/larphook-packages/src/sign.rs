@@ -450,3 +450,476 @@ fn key_id_for(key: &DalekVerifyingKey) -> String {
     let hash = sha256_reader(&key.as_bytes()[..]).unwrap_or_default();
     hash.chars().take(16).collect()
 }
+
+// ---- Trust store ------------------------------------------------------------
+
+/// Public keys the user trusts, stored as `trusted-keys.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TrustStore {
+    pub schema_version: u32,
+    pub keys: Vec<TrustedKey>,
+}
+
+impl Default for TrustStore {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            keys: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrustedKey {
+    pub key_id: String,
+    pub public_key: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl TrustStore {
+    pub fn parse(text: &str) -> LarpResult<Self> {
+        let store: Self = toml::from_str(text).map_err(|error| {
+            LarpError::new(
+                ErrorCode::ManifestInvalid,
+                format!("{TRUST_STORE_FILE}: {error}"),
+            )
+        })?;
+        Ok(store)
+    }
+
+    /// Load the store. A missing file is an empty store; a broken file is
+    /// reported and treated as empty, so a bad edit cannot stop startup.
+    pub fn load(path: &Path) -> (Self, Option<String>) {
+        match fs::read_to_string(path) {
+            Ok(text) => match Self::parse(&text) {
+                Ok(store) => (store, None),
+                Err(error) => (
+                    Self::default(),
+                    Some(format!("{}: using an empty trust store", error.message)),
+                ),
+            },
+            Err(_) => (Self::default(), None),
+        }
+    }
+
+    pub fn to_toml(&self) -> LarpResult<String> {
+        toml::to_string(self)
+            .map_err(|error| LarpError::new(ErrorCode::InternalError, error.to_string()))
+    }
+
+    pub fn save(&self, path: &Path) -> LarpResult<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(LarpError::io(format!(
+                "could not create {}",
+                parent.display()
+            )))?;
+        }
+        fs::write(path, self.to_toml()?)
+            .map_err(LarpError::io(format!("could not write {}", path.display())))
+    }
+
+    /// True when both the id and the key bytes match a trusted entry. The
+    /// bytes are compared so a key id cannot be spoofed.
+    pub fn contains(&self, key_id: &str, public_key_hex: &str) -> bool {
+        self.keys
+            .iter()
+            .any(|key| key.key_id == key_id && key.public_key.eq_ignore_ascii_case(public_key_hex))
+    }
+
+    /// True when this public key is trusted.
+    pub fn trusts(&self, key: &VerifyingKey) -> bool {
+        self.contains(key.key_id(), &key.public_key_hex())
+    }
+
+    /// Add a key. Returns false when it was already there.
+    pub fn add(&mut self, key: &VerifyingKey, label: &str) -> bool {
+        if self.trusts(key) {
+            return false;
+        }
+        self.keys.push(TrustedKey {
+            key_id: key.key_id().to_owned(),
+            public_key: key.public_key_hex(),
+            label: label.to_owned(),
+        });
+        self.keys
+            .sort_by(|left, right| left.key_id.cmp(&right.key_id));
+        true
+    }
+
+    pub fn remove(&mut self, key_id: &str) -> bool {
+        let before = self.keys.len();
+        self.keys.retain(|key| key.key_id != key_id);
+        self.keys.len() != before
+    }
+}
+
+// ---- Hashing a package ------------------------------------------------------
+
+/// Hash every file in an installed package folder.
+pub fn folder_files(root: &Path) -> LarpResult<Vec<FileHash>> {
+    let mut files = Vec::new();
+    collect_folder(root, root, &mut files)?;
+    files.sort();
+    Ok(files)
+}
+
+fn collect_folder(root: &Path, current: &Path, files: &mut Vec<FileHash>) -> LarpResult<()> {
+    let entries = fs::read_dir(current).map_err(LarpError::io(format!(
+        "could not read {}",
+        current.display()
+    )))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            collect_folder(root, &path, files)?;
+            continue;
+        }
+        // A symbolic link never ships: extraction refuses one, so it is not
+        // part of the package.
+        if !kind.is_file() {
+            continue;
+        }
+        let Ok(relative) = path.strip_prefix(root) else {
+            continue;
+        };
+        let name = relative.to_string_lossy().replace('\\', "/");
+        if is_unsigned(&name) {
+            continue;
+        }
+        files.push(FileHash {
+            sha256: sha256_file(&path)?,
+            path: name,
+        });
+    }
+    Ok(())
+}
+
+/// Hash every file in a `.larpmod` archive.
+pub fn archive_files(archive_path: &Path) -> LarpResult<Vec<FileHash>> {
+    let file = File::open(archive_path).map_err(LarpError::io(format!(
+        "could not open {}",
+        archive_path.display()
+    )))?;
+    let mut archive = ZipArchive::new(file).map_err(|error| {
+        LarpError::new(
+            ErrorCode::ManifestInvalid,
+            format!("not a ZIP archive: {error}"),
+        )
+    })?;
+    let mut files = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| LarpError::new(ErrorCode::ManifestInvalid, error.to_string()))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().to_owned();
+        if is_unsigned(&name) {
+            continue;
+        }
+        let sha256 = sha256_reader(&mut entry)?;
+        files.push(FileHash { path: name, sha256 });
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn is_unsigned(path: &str) -> bool {
+    UNSIGNED_FILES.contains(&path)
+}
+
+// ---- Verify and sign --------------------------------------------------------
+
+/// What a package's signature says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureState {
+    /// There is no `signature.toml`.
+    Missing,
+    /// The signature verifies and the key is in the trust store.
+    Trusted { key_id: String },
+    /// The signature verifies but the user does not trust the key.
+    Untrusted { key_id: String },
+    /// The signature cannot be read or does not match the files.
+    Invalid {
+        key_id: Option<String>,
+        reason: String,
+    },
+}
+
+impl SignatureState {
+    pub fn is_trusted(&self) -> bool {
+        matches!(self, Self::Trusted { .. })
+    }
+
+    pub fn key_id(&self) -> Option<&str> {
+        match self {
+            Self::Trusted { key_id } | Self::Untrusted { key_id } => Some(key_id),
+            Self::Invalid { key_id, .. } => key_id.as_deref(),
+            Self::Missing => None,
+        }
+    }
+
+    /// A short sentence for logs and CLI output.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Missing => "the package is not signed".to_owned(),
+            Self::Trusted { key_id } => format!("signed by trusted key {key_id}"),
+            Self::Untrusted { key_id } => {
+                format!("signed by key {key_id}, which is not in the trust store")
+            }
+            Self::Invalid { reason, .. } => format!("the signature does not match: {reason}"),
+        }
+    }
+}
+
+/// Verify an installed package folder against the trust store.
+pub fn verify_folder(root: &Path, trust: &TrustStore) -> SignatureState {
+    let path = root.join(SIGNATURE_FILE);
+    if !path.is_file() {
+        return SignatureState::Missing;
+    }
+    judge(SignatureBlock::load(&path), folder_files(root), trust)
+}
+
+/// Verify a `.larpmod` archive against the trust store.
+pub fn verify_archive(archive_path: &Path, trust: &TrustStore) -> SignatureState {
+    let block = match archive_signature(archive_path) {
+        None => return SignatureState::Missing,
+        Some(result) => result,
+    };
+    judge(block, archive_files(archive_path), trust)
+}
+
+/// Verify a folder or an archive, whichever the path is.
+pub fn verify_path(path: &Path, trust: &TrustStore) -> SignatureState {
+    if path.is_dir() {
+        verify_folder(path, trust)
+    } else {
+        verify_archive(path, trust)
+    }
+}
+
+/// Read `signature.toml` from an archive. `None` means it has none.
+fn archive_signature(archive_path: &Path) -> Option<LarpResult<SignatureBlock>> {
+    let file = File::open(archive_path).ok()?;
+    let mut archive = ZipArchive::new(file).ok()?;
+    let mut entry = archive.by_name(SIGNATURE_FILE).ok()?;
+    let mut text = String::new();
+    use std::io::Read;
+    if entry.read_to_string(&mut text).is_err() {
+        return Some(Err(LarpError::new(
+            ErrorCode::ManifestInvalid,
+            "signature.toml is not text",
+        )));
+    }
+    Some(SignatureBlock::parse(&text))
+}
+
+fn judge(
+    block: LarpResult<SignatureBlock>,
+    files: LarpResult<Vec<FileHash>>,
+    trust: &TrustStore,
+) -> SignatureState {
+    let block = match block {
+        Ok(block) => block,
+        Err(error) => {
+            return SignatureState::Invalid {
+                key_id: None,
+                reason: error.message,
+            };
+        }
+    };
+    let key_id = Some(block.key_id.clone());
+    let files = match files {
+        Ok(files) => files,
+        Err(error) => {
+            return SignatureState::Invalid {
+                key_id,
+                reason: error.message,
+            };
+        }
+    };
+    if let Err(error) = block.verify(&files) {
+        return SignatureState::Invalid {
+            key_id,
+            reason: error.message,
+        };
+    }
+    if trust.contains(&block.key_id, &block.public_key) {
+        SignatureState::Trusted {
+            key_id: block.key_id,
+        }
+    } else {
+        SignatureState::Untrusted {
+            key_id: block.key_id,
+        }
+    }
+}
+
+/// Sign a package folder in place: write `signature.toml` beside its files.
+pub fn sign_folder(root: &Path, key: &SigningKey) -> LarpResult<SignatureBlock> {
+    let files = folder_files(root)?;
+    let block = SignatureBlock::create(key, &files);
+    block.save(&root.join(SIGNATURE_FILE))?;
+    Ok(block)
+}
+
+/// Sign a `.larpmod` archive in place: rebuild it with `signature.toml` added.
+pub fn sign_archive(archive_path: &Path, key: &SigningKey) -> LarpResult<SignatureBlock> {
+    let files = archive_files(archive_path)?;
+    let block = SignatureBlock::create(key, &files);
+    rewrite_archive(archive_path, &block)?;
+    Ok(block)
+}
+
+fn rewrite_archive(archive_path: &Path, block: &SignatureBlock) -> LarpResult<()> {
+    let file = File::open(archive_path).map_err(LarpError::io(format!(
+        "could not open {}",
+        archive_path.display()
+    )))?;
+    let mut archive = ZipArchive::new(file).map_err(|error| {
+        LarpError::new(
+            ErrorCode::ManifestInvalid,
+            format!("not a ZIP archive: {error}"),
+        )
+    })?;
+    let temp = archive_path.with_extension("larpmod.tmp");
+    let write = (|| -> LarpResult<()> {
+        let output = File::create(&temp).map_err(LarpError::io(format!(
+            "could not create {}",
+            temp.display()
+        )))?;
+        let mut zip = zip::ZipWriter::new(output);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for index in 0..archive.len() {
+            let mut entry = archive
+                .by_index(index)
+                .map_err(|error| LarpError::new(ErrorCode::ManifestInvalid, error.to_string()))?;
+            let name = entry.name().to_owned();
+            if entry.is_dir() || name == SIGNATURE_FILE {
+                continue;
+            }
+            let mut content = Vec::new();
+            use std::io::Read;
+            entry
+                .read_to_end(&mut content)
+                .map_err(LarpError::io(format!("could not read {name}")))?;
+            zip.start_file(&name, options)
+                .map_err(|error| LarpError::new(ErrorCode::InternalError, error.to_string()))?;
+            zip.write_all(&content)?;
+        }
+        zip.start_file(SIGNATURE_FILE, options)
+            .map_err(|error| LarpError::new(ErrorCode::InternalError, error.to_string()))?;
+        zip.write_all(block.to_toml()?.as_bytes())?;
+        zip.finish()
+            .map_err(|error| LarpError::new(ErrorCode::InternalError, error.to_string()))?;
+        Ok(())
+    })();
+    if let Err(error) = write {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    fs::rename(&temp, archive_path).map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        LarpError::io(format!("could not replace {}", archive_path.display()))(error)
+    })
+}
+
+// ---- Policy -----------------------------------------------------------------
+
+/// The result of a signature policy check, ready for the runtime to act on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureDecision {
+    /// Nothing to say: a trusted signature, or checking is off.
+    Allow,
+    /// Load the package, but write this line to the log.
+    Warn(String),
+    /// Do not load the package.
+    Refuse(LarpError),
+}
+
+/// Apply `compatibility.toml`'s signature policy to a verification result.
+pub fn apply_policy(
+    policy: SignaturePolicy,
+    id: &str,
+    state: &SignatureState,
+) -> SignatureDecision {
+    if state.is_trusted() {
+        return SignatureDecision::Allow;
+    }
+    let reason = state.describe();
+    match policy {
+        SignaturePolicy::Off => SignatureDecision::Allow,
+        SignaturePolicy::Warn => SignatureDecision::Warn(format!(
+            "{id}: {reason}; signature = \"warn\" loads the package anyway"
+        )),
+        SignaturePolicy::Require => {
+            let hint = match state {
+                SignatureState::Untrusted { .. } | SignatureState::Invalid { .. } => {
+                    "; add the author's public key with `larphook-cli mods trust <public-key-file>`"
+                }
+                _ => "",
+            };
+            SignatureDecision::Refuse(LarpError::new(
+                ErrorCode::PermissionDenied,
+                format!("{id}: {reason}; compatibility.toml sets signature = \"require\"{hint}"),
+            ))
+        }
+    }
+}
+
+// ---- Hex helpers ------------------------------------------------------------
+
+fn to_hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}
+
+fn from_hex(text: &str, expected: usize, what: &str) -> LarpResult<Vec<u8>> {
+    let text = text.trim();
+    if text.len() != expected * 2 {
+        return Err(LarpError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "{what} must be {} hex characters, got {}",
+                expected * 2,
+                text.len()
+            ),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(expected);
+    let raw = text.as_bytes();
+    for pair in raw.chunks(2) {
+        let high = hex_digit(pair[0]).ok_or_else(|| invalid_hex(what))?;
+        let low = hex_digit(pair[1]).ok_or_else(|| invalid_hex(what))?;
+        bytes.push(high << 4 | low);
+    }
+    Ok(bytes)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn invalid_hex(what: &str) -> LarpError {
+    LarpError::new(
+        ErrorCode::InvalidArgument,
+        format!("{what} is not hexadecimal"),
+    )
+}
