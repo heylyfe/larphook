@@ -61,6 +61,11 @@ impl Layout {
         self.larphook_dir().join("packages")
     }
 
+    /// The game executable whose hash `compatibility.toml` can pin.
+    pub fn executable_path(&self) -> PathBuf {
+        self.root.join("bin").join("larp.exe")
+    }
+
     pub fn data_dir(&self) -> PathBuf {
         self.larphook_dir().join("data")
     }
@@ -216,6 +221,10 @@ mod tests {
             layout.trust_store_path(),
             Path::new("/opt/Larp/mods/LarpHook/trusted-keys.toml")
         );
+        assert_eq!(
+            layout.executable_path(),
+            Path::new("/opt/Larp/bin/larp.exe")
+        );
     }
 
     #[cfg(windows)]
@@ -234,6 +243,7 @@ mod tests {
             layout.packages_dir(),
             Path::new(r"C:\Larp\mods\LarpHook\packages")
         );
+        assert_eq!(layout.executable_path(), Path::new(r"C:\Larp\bin\larp.exe"));
     }
 
     #[test]
