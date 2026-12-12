@@ -175,6 +175,14 @@ struct LoadedNative {
     plugin: larphook_host::GuardedPlugin,
 }
 
+/// The mod whose Lua code is running on this thread, or `None` outside a mod.
+///
+/// A host is shared by every loaded mod, so this is how a host tells them
+/// apart. The command-line mock uses it to name the mod on each log line.
+pub fn current_mod_id() -> Option<String> {
+    larphook_lua::current_mod_id()
+}
+
 pub enum Startup {
     /// `framework.enabled = false`: nothing is started.
     Disabled,
@@ -574,6 +582,16 @@ impl Runtime {
             json!({ "id": id }),
         ));
         Ok(())
+    }
+
+    /// Unload one mod and keep every other mod running. The reason goes in the
+    /// log with the mod id. Returns false when that mod is not loaded.
+    pub fn unload(&mut self, id: &str, reason: &str) -> bool {
+        if !self.report.loaded.iter().any(|loaded| loaded == id) {
+            return false;
+        }
+        self.unload_mod(id, reason);
+        true
     }
 
     /// Hot reload only: act on what the file watcher saw.

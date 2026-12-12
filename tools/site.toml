@@ -44,6 +44,10 @@ name = "Hot reload"
 detail = "A saved file reloads one mod after 300 ms. A broken version keeps the old one running."
 
 [[works]]
+name = "Several mods at once"
+detail = "The loader runs more than one mod, in a fixed order, in isolation."
+
+[[works]]
 name = "Diagnostics"
 detail = "Larp.Diagnostics and the log show counts, and one line for each problem."
 

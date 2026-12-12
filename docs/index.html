@@ -51,6 +51,7 @@ footer { border-top: 1px solid var(--line); padding: 16px 24px 32px; color: var(
 <tr><td>Storage and config</td><td>Larp.Storage writes small values under data/mod-id/. Larp.Config is a read-only copy of config.toml.</td></tr>
 <tr><td>Events and timers</td><td>Framework events reach a mod between frames. Timers run on the script thread under an instruction budget.</td></tr>
 <tr><td>Hot reload</td><td>A saved file reloads one mod after 300 ms. A broken version keeps the old one running.</td></tr>
+<tr><td>Several mods at once</td><td>The loader runs more than one mod, in a fixed order, in isolation.</td></tr>
 <tr><td>Diagnostics</td><td>Larp.Diagnostics and the log show counts, and one line for each problem.</td></tr>
 <tr><td>The CLI</td><td>larphook-cli doctor, logs, new, mods pack, mods sign and mods validate run on Windows x64.</td></tr>
 <tr><td>The docs</td><td>The guides and the API page are generated from the code. A test fails when they drift.</td></tr>

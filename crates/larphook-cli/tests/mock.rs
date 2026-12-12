@@ -13,8 +13,16 @@ struct Run {
 }
 
 fn mock(folder: &Path, extra: &[&str]) -> Run {
+    mock_many(&[folder], extra)
+}
+
+/// One run with several mod folders, given in the order the command lists them.
+fn mock_many(folders: &[&Path], extra: &[&str]) -> Run {
     let mut command = Command::new(env!("CARGO_BIN_EXE_larphook-cli"));
-    command.arg("mock").arg(folder);
+    command.arg("mock");
+    for folder in folders {
+        command.arg(folder);
+    }
     for arg in extra {
         command.arg(arg);
     }
@@ -56,8 +64,8 @@ fn state(dir: &Path) -> String {
     dir.join("state").display().to_string()
 }
 
-/// The recorded calls, each with the frame it happened on.
-fn calls(text: &str) -> Vec<(u64, String)> {
+/// The recorded calls: the frame, the mod that made the call, and the call.
+fn calls(text: &str) -> Vec<(u64, String, String)> {
     text.lines()
         .map(str::trim)
         .filter_map(|line| {
@@ -66,7 +74,9 @@ fn calls(text: &str) -> Vec<(u64, String)> {
                 return None;
             }
             let frame: u64 = rest[..4].parse().ok()?;
-            Some((frame, rest[5..].to_owned()))
+            let body = rest[5..].strip_prefix('[')?;
+            let end = body.find("] ")?;
+            Some((frame, body[..end].to_owned(), body[end + 2..].to_owned()))
         })
         .collect()
 }
@@ -74,8 +84,17 @@ fn calls(text: &str) -> Vec<(u64, String)> {
 fn on_frame(text: &str, frame: u64) -> Vec<String> {
     calls(text)
         .into_iter()
-        .filter(|(number, _)| *number == frame)
-        .map(|(_, line)| line)
+        .filter(|(number, _, _)| *number == frame)
+        .map(|(_, _, line)| line)
+        .collect()
+}
+
+/// The calls of one mod, in order, without the frame and the mod id.
+fn mod_calls(text: &str, id: &str) -> Vec<String> {
+    calls(text)
+        .into_iter()
+        .filter(|(_, who, _)| who == id)
+        .map(|(_, _, line)| line)
         .collect()
 }
 
@@ -130,8 +149,8 @@ fn the_example_mod_moves_a_shape_and_toggles_across_frames() {
     // The shape moves on each of the first three frames.
     let shapes: Vec<String> = calls(&run.text)
         .into_iter()
-        .filter(|(frame, line)| *frame <= 3 && line.starts_with("draw.rect "))
-        .map(|(_, line)| line)
+        .filter(|(frame, _, line)| *frame <= 3 && line.starts_with("draw.rect "))
+        .map(|(_, _, line)| line)
         .collect();
     assert_eq!(
         shapes,
@@ -256,8 +275,8 @@ fn a_held_key_stays_down_until_its_up_line() {
     assert_eq!(run.code, 0, "{}", run.text);
     let texts: Vec<String> = calls(&run.text)
         .into_iter()
-        .filter(|(_, line)| line.starts_with("draw.text "))
-        .map(|(_, line)| line)
+        .filter(|(_, _, line)| line.starts_with("draw.text "))
+        .map(|(_, _, line)| line)
         .collect();
     assert_eq!(
         texts,
@@ -286,8 +305,8 @@ fn a_key_up_line_releases_a_held_key() {
     assert_eq!(run.code, 0, "{}", run.text);
     let texts: Vec<String> = calls(&run.text)
         .into_iter()
-        .filter(|(_, line)| line.starts_with("draw.text "))
-        .map(|(_, line)| line)
+        .filter(|(_, _, line)| line.starts_with("draw.text "))
+        .map(|(_, _, line)| line)
         .collect();
     assert_eq!(
         texts,
@@ -409,12 +428,15 @@ fn a_frame_hook_that_errors_stops_the_run_with_a_message() {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("boom"), "{}", run.text);
     assert!(
-        run.text
-            .contains("the mod log has an error, so the run stopped"),
-        "{}",
+        run.text.contains("stopped: example.frame-error: frame 1:"),
+        "the error must name the mod and the frame:\n{}",
         run.text
     );
-    assert!(run.text.contains("stopped: frame 1"), "{}", run.text);
+    assert!(
+        run.text.contains("example.frame-error: 1 frame(s)"),
+        "the run must stop that mod after one frame:\n{}",
+        run.text
+    );
     assert!(!run.text.contains("panic"), "{}", run.text);
 }
 
@@ -435,7 +457,11 @@ fn a_runaway_frame_hook_stops_at_its_instruction_budget() {
         "{}",
         run.text
     );
-    assert!(run.text.contains("stopped: frame 1"), "{}", run.text);
+    assert!(
+        run.text.contains("stopped: example.runaway: frame 1"),
+        "the stop must name the mod and the frame:\n{}",
+        run.text
+    );
     assert!(!run.text.contains("panic"), "{}", run.text);
 }
 
@@ -465,7 +491,11 @@ fn an_unknown_input_event_is_refused_before_the_run() {
         &["--frames", "2", "--state", &state, "--input", &input],
     );
     assert_eq!(run.code, 1, "{}", run.text);
-    assert!(run.text.contains("unknown event \"jump\""), "{}", run.text);
+    assert!(
+        run.text.contains("unknown event or mod \"jump\""),
+        "{}",
+        run.text
+    );
     assert!(
         !run.text.contains("ran\n"),
         "the mod must not run:\n{}",
@@ -505,7 +535,11 @@ fn the_screen_shows_the_first_frames_and_the_file_keeps_all() {
         120,
         "the file must keep all 40 frames of 3 draws:\n{full}"
     );
-    assert!(full.contains("f0040 draw.rect"), "{}", full);
+    assert!(
+        full.contains("f0040 [example.many-frames] draw.rect"),
+        "{}",
+        full
+    );
     let last: Vec<String> = on_frame(&full, 40);
     assert_eq!(
         last,
@@ -578,4 +612,341 @@ fn a_mod_that_asks_for_network_access_is_refused() {
     assert_ne!(run.code, 0, "the mod must not load:\n{}", run.text);
     assert!(run.text.contains("refused:"), "{}", run.text);
     assert!(!run.text.contains("never runs"), "{}", run.text);
+}
+
+const DRAW_NAME: &str = "Larp.OnFrame(function()\n    Larp.Draw.text(\"NAME\", 1, 1, 10)\nend)\n";
+
+fn draw_named(name: &str) -> String {
+    DRAW_NAME.replace("NAME", name)
+}
+
+#[test]
+fn several_mods_run_in_one_session_in_load_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = mod_folder(dir.path(), "a", &draw_named("a"), "");
+    let b = mod_folder(dir.path(), "b", &draw_named("b"), "");
+    let c = mod_folder(dir.path(), "c", &draw_named("c"), "");
+    let state = state(dir.path());
+    // Listed out of order on purpose: the loader sorts mods by id.
+    let run = mock_many(&[&c, &a, &b], &["--frames", "2", "--state", &state]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("mods: 3"), "{}", run.text);
+    assert!(
+        run.text.contains("note: the loader sorts mods by id"),
+        "a different order must be said out loud:\n{}",
+        run.text
+    );
+    let frame_one: Vec<String> = calls(&run.text)
+        .into_iter()
+        .filter(|(frame, _, _)| *frame == 1)
+        .map(|(_, id, _)| id)
+        .collect();
+    assert_eq!(
+        frame_one,
+        ["example.a", "example.b", "example.c"].map(str::to_owned),
+        "each frame must run the mods in load order:\n{}",
+        run.text
+    );
+    for id in ["example.a", "example.b", "example.c"] {
+        assert!(
+            run.text
+                .contains(&format!("  {id}: 2 frame(s), 2 call line(s), 0 error(s)")),
+            "the summary must count {id}:\n{}",
+            run.text
+        );
+    }
+}
+
+#[test]
+fn a_global_stays_inside_one_mod() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = mod_folder(
+        dir.path(),
+        "globals-a",
+        "shared = 5\nLarp.OnFrame(function()\n    Larp.Draw.text(\"a=\" .. tostring(shared), 1, 1, 10)\nend)\n",
+        "",
+    );
+    let b = mod_folder(
+        dir.path(),
+        "globals-b",
+        "Larp.OnFrame(function()\n    Larp.Draw.text(\"b=\" .. tostring(shared), 1, 1, 10)\nend)\n",
+        "",
+    );
+    let state = state(dir.path());
+    let run = mock_many(&[&a, &b], &["--frames", "1", "--state", &state]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(
+        mod_calls(&run.text, "example.globals-a")
+            .contains(&"draw.text \"a=5\" x=1 y=1 size=10".to_owned()),
+        "mod a must see its own global:\n{}",
+        run.text
+    );
+    assert!(
+        mod_calls(&run.text, "example.globals-b")
+            .contains(&"draw.text \"b=nil\" x=1 y=1 size=10".to_owned()),
+        "mod b must not see a global of mod a:\n{}",
+        run.text
+    );
+}
+
+#[test]
+fn each_mod_reads_back_only_its_own_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = |value: &str| {
+        format!(
+            "Larp.Storage.set(\"key\", \"{value}\")\nLarp.OnFrame(function()\n    Larp.Draw.text(tostring(Larp.Storage.get(\"key\")), 1, 1, 10)\nend)\n"
+        )
+    };
+    let a = mod_folder(dir.path(), "storage-a", &main("A"), "");
+    let b = mod_folder(dir.path(), "storage-b", &main("B"), "");
+    let state = state(dir.path());
+    let run = mock_many(&[&a, &b], &["--frames", "1", "--state", &state]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    let drawn = |id: &str| -> Vec<String> {
+        mod_calls(&run.text, id)
+            .into_iter()
+            .filter(|line| line.starts_with("draw.text "))
+            .collect()
+    };
+    assert_eq!(
+        drawn("example.storage-a"),
+        ["draw.text \"A\" x=1 y=1 size=10".to_owned()],
+        "{}",
+        run.text
+    );
+    assert_eq!(
+        drawn("example.storage-b"),
+        ["draw.text \"B\" x=1 y=1 size=10".to_owned()],
+        "the same key must hold one value per mod:\n{}",
+        run.text
+    );
+}
+
+const ONE_SECOND_TIMER: &str =
+    "Larp.Timer.after(1000, function()\n    Larp.Log.info(\"tick\")\nend)\n";
+
+#[test]
+fn each_mod_fires_its_own_timer_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = mod_folder(dir.path(), "timer-a", ONE_SECOND_TIMER, "");
+    let b = mod_folder(dir.path(), "timer-b", ONE_SECOND_TIMER, "");
+    let state = state(dir.path());
+    let run = mock_many(&[&a, &b], &["--frames", "70", "--state", &state]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text.contains("2 timer(s) fired"),
+        "each timer must fire once:\n{}",
+        run.text
+    );
+    assert_eq!(
+        count(&run.text, "tick"),
+        2,
+        "two timers, two ticks:\n{}",
+        run.text
+    );
+}
+
+#[test]
+fn a_mod_that_errors_leaves_the_run_and_the_others_finish() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = mod_folder(
+        dir.path(),
+        "flaky",
+        "local n = 0\nLarp.OnFrame(function()\n    n = n + 1\n    if n == 2 then error(\"boom\") end\n    Larp.Draw.text(\"a\", 1, 1, 10)\nend)\n",
+        "",
+    );
+    let b = mod_folder(dir.path(), "steady-b", &draw_named("b"), "");
+    let c = mod_folder(dir.path(), "steady-c", &draw_named("c"), "");
+    let state = state(dir.path());
+    let run = mock_many(&[&a, &b, &c], &["--frames", "5", "--state", &state]);
+    assert_eq!(
+        run.code, 2,
+        "one mod failed, so the run exits 2:\n{}",
+        run.text
+    );
+    assert!(
+        run.text.contains("stopped: example.flaky: frame 2:") && run.text.contains("boom"),
+        "the error must name the mod and the frame:\n{}",
+        run.text
+    );
+    assert!(
+        run.text
+            .contains("  example.flaky: 2 frame(s), 1 call line(s), 1 error(s)"),
+        "the summary must count the failed mod:\n{}",
+        run.text
+    );
+    for id in ["example.steady-b", "example.steady-c"] {
+        assert!(
+            run.text
+                .contains(&format!("  {id}: 5 frame(s), 5 call line(s), 0 error(s)")),
+            "{id} must finish every frame:\n{}",
+            run.text
+        );
+    }
+    assert!(
+        mod_calls(&run.text, "example.steady-b").len() == 5,
+        "the other mods must keep drawing after the error:\n{}",
+        run.text
+    );
+}
+
+#[test]
+fn a_runaway_mod_is_unloaded_and_the_others_finish() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = mod_folder(
+        dir.path(),
+        "runaway",
+        "Larp.OnFrame(function()\n    while true do end\nend)\n",
+        "",
+    );
+    let b = mod_folder(dir.path(), "calm-b", &draw_named("b"), "");
+    let c = mod_folder(dir.path(), "calm-c", &draw_named("c"), "");
+    let state = state(dir.path());
+    let run = mock_many(&[&a, &b, &c], &["--frames", "4", "--state", &state]);
+    assert_ne!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text.contains("stopped: example.runaway: frame 1"),
+        "the runaway mod must be named:\n{}",
+        run.text
+    );
+    assert!(
+        run.text.contains("LIMIT_EXCEEDED") || run.text.contains("instruction budget"),
+        "{}",
+        run.text
+    );
+    for id in ["example.calm-b", "example.calm-c"] {
+        assert!(
+            run.text
+                .contains(&format!("  {id}: 4 frame(s), 4 call line(s), 0 error(s)")),
+            "{id} must finish every frame:\n{}",
+            run.text
+        );
+    }
+    assert!(!run.text.contains("panic"), "{}", run.text);
+}
+
+#[test]
+fn a_refused_mod_does_not_stop_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = mod_folder(
+        dir.path(),
+        "wants-network",
+        "Larp.Log.info(\"never runs\")\n",
+        "",
+    );
+    let manifest = fs::read_to_string(a.join("mod.toml"))
+        .unwrap()
+        .replace("network = false", "network = true");
+    fs::write(a.join("mod.toml"), manifest).unwrap();
+    let b = mod_folder(dir.path(), "allowed-b", &draw_named("b"), "");
+    let c = mod_folder(dir.path(), "allowed-c", &draw_named("c"), "");
+    let state = state(dir.path());
+    let run = mock_many(&[&a, &b, &c], &["--frames", "2", "--state", &state]);
+    assert_eq!(run.code, 1, "a refused mod exits 1:\n{}", run.text);
+    assert!(
+        run.text.contains("example.wants-network") && run.text.contains("refused:"),
+        "the refusal must name the mod:\n{}",
+        run.text
+    );
+    assert!(!run.text.contains("never runs"), "{}", run.text);
+    for id in ["example.allowed-b", "example.allowed-c"] {
+        assert!(
+            run.text
+                .contains(&format!("  {id}: 2 frame(s), 2 call line(s), 0 error(s)")),
+            "{id} must load and run:\n{}",
+            run.text
+        );
+    }
+}
+
+#[test]
+fn each_mod_keeps_its_own_asset_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = mod_folder(dir.path(), "assets-a", "Larp.Log.info(\"a\")\n", "");
+    let b = mod_folder(dir.path(), "assets-b", "Larp.Log.info(\"b\")\n", "");
+    for (folder, text) in [(&a, "from a"), (&b, "from b")] {
+        fs::create_dir_all(folder.join("assets")).unwrap();
+        fs::write(folder.join("assets/marker.txt"), text).unwrap();
+    }
+    let state = state(dir.path());
+    let run = mock_many(&[&a, &b], &["--frames", "1", "--state", &state]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    let read = |id: &str| {
+        fs::read_to_string(
+            dir.path()
+                .join("state/mods/LarpHook/packages")
+                .join(id)
+                .join("assets/marker.txt"),
+        )
+        .unwrap()
+    };
+    assert_eq!(read("example.assets-a"), "from a", "{}", run.text);
+    assert_eq!(
+        read("example.assets-b"),
+        "from b",
+        "each mod must keep its own assets:\n{}",
+        run.text
+    );
+}
+
+#[test]
+fn an_input_line_can_name_one_mod() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = |name: &str| {
+        format!(
+            "Larp.OnFrame(function()\n    Larp.Draw.text(\"{name}=\" .. tostring(Larp.Input.isDown(\"p\")), 1, 1, 10)\nend)\n"
+        )
+    };
+    let a = mod_folder(dir.path(), "keyed-a", &main("a"), "");
+    let b = mod_folder(dir.path(), "keyed-b", &main("b"), "");
+    let input = script(dir.path(), "input.txt", "2 example.keyed-a key.down p\n");
+    let state = state(dir.path());
+    let run = mock_many(
+        &[&a, &b],
+        &["--frames", "2", "--state", &state, "--input", &input],
+    );
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(
+        mod_calls(&run.text, "example.keyed-a")
+            .into_iter()
+            .filter(|line| line.starts_with("draw.text "))
+            .collect::<Vec<_>>(),
+        [
+            "draw.text \"a=false\" x=1 y=1 size=10".to_owned(),
+            "draw.text \"a=true\" x=1 y=1 size=10".to_owned(),
+        ],
+        "{}",
+        run.text
+    );
+    assert_eq!(
+        mod_calls(&run.text, "example.keyed-b")
+            .into_iter()
+            .filter(|line| line.starts_with("draw.text "))
+            .collect::<Vec<_>>(),
+        [
+            "draw.text \"b=false\" x=1 y=1 size=10".to_owned(),
+            "draw.text \"b=false\" x=1 y=1 size=10".to_owned(),
+        ],
+        "the key must reach only the mod the line names:\n{}",
+        run.text
+    );
+}
+
+#[test]
+fn an_input_line_without_a_mod_id_is_refused_when_several_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = mod_folder(dir.path(), "needs-id-a", "Larp.Log.info(\"ran\")\n", "");
+    let b = mod_folder(dir.path(), "needs-id-b", "Larp.Log.info(\"ran\")\n", "");
+    let input = script(dir.path(), "input.txt", "2 key.down w\n");
+    let state = state(dir.path());
+    let run = mock_many(
+        &[&a, &b],
+        &["--frames", "2", "--state", &state, "--input", &input],
+    );
+    assert_eq!(run.code, 1, "{}", run.text);
+    assert!(
+        run.text.contains("say which one the line is for"),
+        "{}",
+        run.text
+    );
 }
