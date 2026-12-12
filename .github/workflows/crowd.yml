@@ -1,0 +1,43 @@
+name: Crowd
+
+# Temporary: applies the several-mods piece on the branch, then pushes the commit.
+on:
+  push:
+    branches: [freebuff/crowd]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    if: "!contains(github.event.head_commit.message, '[bot-push]')"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/crowd
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Unpack
+        run: |
+          set -e
+          cat .crowdparts/part00.txt .crowdparts/part01.txt .crowdparts/part02.txt | tr -d '\n' | base64 -d > /tmp/payload.tar.xz
+          echo "27a06fba05e09abd60eaf79575273f194fd3e1f928e2497223031d3d25a725ac  /tmp/payload.tar.xz" | sha256sum -c -
+          tar -xJf /tmp/payload.tar.xz -C .
+          rm -rf .crowdparts
+      - name: Apply the edits
+        run: python3 .multisetup/edit.py
+      - name: Format and write the pages
+        run: |
+          cargo fmt --all
+          cargo run -q -p larphook-lua --bin larphook-apidoc
+          rm -rf .multisetup
+      - name: Commit and push
+        run: |
+          git config user.name "larphook robot"
+          git config user.email "robot@users.noreply.github.com"
+          git add -A
+          git diff --cached --stat
+          git commit -m "Run several mods in one mock session [bot-push]"
+          git push origin HEAD:freebuff/crowd
