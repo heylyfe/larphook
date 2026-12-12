@@ -33,7 +33,8 @@ loader only. The small samples in `examples/` stay here for tests.
 | Native plugin panic guard | Implemented, unit tested; catches panics only, a hard fault still ends the process |
 | Native C ABI v1 and SDK headers | Implemented; layout checked against the C header |
 | Native package init/shutdown (`security.allow_native_packages`) | Lifecycle tested with a mock loader; Windows loader ran on Windows x64 with the example DLL; in-game load not tested |
-| CLI: doctor, logs, mods, pack, install, create, verify-executable | Implemented; smoke tested |
+| CLI: doctor, logs, mods, pack, install, create, new, verify-executable | Implemented; smoke tested |
+| Mod scaffold (`larphook-cli new`) | Implemented, unit tested; the result packs, signs, loads and unloads |
 | Audio (`Larp.Audio`) | API and recording null backend implemented, unit tested; no sound is played (no game audio hook) |
 | Interaction prompts (`Larp.UI`) | Registry and recording null backend implemented, unit tested; nothing is drawn (no game draw hook) |
 | In-game overlay / UI | Not implemented: no verified render hook |
@@ -86,6 +87,7 @@ required. On Linux (no game) the same commands build and test every crate.
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md): Lua API and C ABI
 - [docs/MOD_AUTHORS.md](docs/MOD_AUTHORS.md): short guide for mod authors
 - [docs/MOD_AUTHOR_GUIDE.md](docs/MOD_AUTHOR_GUIDE.md): package format and examples
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md): measured hot-path numbers and what they include
 - [samples/](samples/): three small mods that load, run and unload cleanly
 - [docs/MOD_LOADER_ROADMAP.md](docs/MOD_LOADER_ROADMAP.md): every loader job, done, missing or blocked
 - [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md): what is real, blocked or missing

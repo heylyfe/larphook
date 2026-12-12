@@ -1,9 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-12
 
 ### Added
 
+- `larphook-cli new <mod-id> --dir <folder>` writes a ready Lua mod: a
+  `mod.toml`, a `main.lua` with one event handler, one timer and a clean
+  unload, and a `README.md` with a tests note. It refuses an invalid id, an id
+  that is already installed and a target folder that holds files, and it never
+  overwrites a file. `mods pack` and `mods sign` work on the result with no
+  edits, and a test loads it, runs it and unloads it with the null backends.
+- `docs/PERFORMANCE.md`: measured numbers for one script call from Rust into
+  Lua, one event dispatch to ten listeners, a thousand timers in the wheel and
+  storage get/set, with the machine, the build and what each number includes.
+- `tools/package.ps1` and a `Package` workflow: a zip for a release holds the
+  Windows x64 loader and CLI, `docs/`, the three samples and a plain
+  `README.txt` that says what the loader is, that it does not work with the
+  game yet and how to run `doctor`. The script prints the size and SHA-256, and
+  the workflow attaches the zip to a published release.
 - Hot reload for Lua packages: set `hot_reload = true` in `compatibility.toml`
   and a change inside a running package reloads that one package 300 ms after
   the writes stop. Other packages keep running with their timers and storage;
@@ -94,6 +108,10 @@
 
 ### Changed
 
+- Event dispatch uses a per-event index and a reused snapshot buffer instead
+  of scanning every subscriber and allocating on each dispatch. Storage creates
+  a mod's data folder once at load, not on every `set`. The API is unchanged.
+- The workspace version is now 0.3.0.
 - Hot reload is now controlled by `hot_reload` in `compatibility.toml` instead
   of `framework.development_mode`, so one file decides it and the default is
   off. The debounce before a reload is 300 ms.
