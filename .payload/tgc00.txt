@@ -1,0 +1,120 @@
+import sys
+from pathlib import Path
+
+
+def create(path, text):
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+
+
+def edit(path, pairs):
+    p = Path(path)
+    text = p.read_text()
+    for old, new in pairs:
+        found = text.count(old)
+        if found != 1:
+            sys.exit(f"{path}: {found} matches for {old[:70]!r}")
+        text = text.replace(old, new)
+    p.write_text(text)
+
+
+edit("crates/larphook-core/src/config.rs", [
+    (
+        r'''pub const DEFAULT_TOGGLE_KEY: &str = "F8";''',
+        r'''pub const DEFAULT_TOGGLE_KEY: &str = "F8";
+
+/// Most mod ids `mods.disabled` may list.
+pub const MAX_DISABLED_MODS: usize = 4096;''',
+    ),
+    (
+        r'''    pub ui: UiConfig,
+    pub security: SecurityConfig,
+}''',
+        r'''    pub ui: UiConfig,
+    pub security: SecurityConfig,
+    pub mods: ModsConfig,
+}''',
+    ),
+    (
+        r'''            ui: UiConfig::default(),
+            security: SecurityConfig::default(),
+        }
+    }
+}''',
+        r'''            ui: UiConfig::default(),
+            security: SecurityConfig::default(),
+            mods: ModsConfig::default(),
+        }
+    }
+}''',
+    ),
+    (
+        r'''#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecurityConfig {''',
+        r'''/// Which mods the player turned off. The loader skips every id listed here and
+/// leaves the package folder as it is, so `larphook-cli enable` can turn it
+/// back on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModsConfig {
+    /// Mod ids to skip, in sorted order.
+    pub disabled: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecurityConfig {''',
+    ),
+    (
+        r'''        let key = self.ui.toggle_key.trim();''',
+        r'''        if self.mods.disabled.len() > MAX_DISABLED_MODS {
+            return Err(LarpError::invalid(format!(
+                "mods.disabled lists {} ids; the limit is {MAX_DISABLED_MODS}",
+                self.mods.disabled.len()
+            )));
+        }
+        let mut listed = std::collections::BTreeSet::new();
+        for id in &self.mods.disabled {
+            crate::paths::validate_mod_id(id)?;
+            if !listed.insert(id.as_str()) {
+                return Err(LarpError::invalid(format!(
+                    "mods.disabled lists {id} more than once"
+                )));
+            }
+        }
+        let key = self.ui.toggle_key.trim();''',
+    ),
+])
+edit("crates/larphook-runtime/src/load.rs", [
+    (
+        r'''        match ModManifest::load(&manifest_path) {
+            Ok(manifest) => {
+                if let Err(error) =''',
+        r'''        match ModManifest::load(&manifest_path) {
+            Ok(manifest) => {
+                if config.mods.disabled.iter().any(|id| id == manifest.id()) {
+                    logger.log(
+                        LogLevel::Info,
+                        "packages",
+                        Some(manifest.id()),
+                        None,
+                        &format!(
+                            "you turned this mod off in config.toml, so it is not loaded. To fix: run `larphook-cli enable {}`.",
+                            manifest.id()
+                        ),
+                    );
+                    continue;
+                }
+                if let Err(error) =''',
+    ),
+])
+
+edit("crates/larphook-runtime/src/tests.rs", [
+    (
+        r'''#[test]
+fn an_unclean_previous_session_is_reported() {''',
+        r'''#[test]
+fn a_mod_the_player_turned_off_is_not_loaded() {
+    let dir = tempdir().unwrap();
