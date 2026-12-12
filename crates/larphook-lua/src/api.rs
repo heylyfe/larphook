@@ -794,6 +794,165 @@ const UI: &[Entry] = &[
     },
 ];
 
+// ---- Larp.Draw --------------------------------------------------------------
+
+const DRAW: &[Entry] = &[
+    Entry {
+        table: "Larp.Draw",
+        name: "",
+        kind: Kind::Data,
+        summary: "Draw text or a rectangle. No render hook exists yet, so the loader refuses every call with UNSUPPORTED; a stand-in host can record it.",
+        params: &[],
+        returns: "table",
+        errors: &[],
+        permission: None,
+        capability: None,
+        example: "local ok, why = Larp.Draw.text(\"Hello\", 20, 40, 16)\nif not ok then\n    Larp.Log.info(why)\nend",
+    },
+    Entry {
+        table: "Larp.Draw",
+        name: "text",
+        kind: Kind::Function,
+        summary: "Ask the host to draw one line of text at a screen position.",
+        params: &[
+            Param {
+                name: "text",
+                ty: "string",
+                optional: false,
+                description: "1 to 256 bytes. Empty text is refused.",
+            },
+            Param {
+                name: "x",
+                ty: "integer",
+                optional: false,
+                description: "Screen x, in points from the left edge.",
+            },
+            Param {
+                name: "y",
+                ty: "integer",
+                optional: false,
+                description: "Screen y, in points from the top edge.",
+            },
+            Param {
+                name: "size",
+                ty: "number",
+                optional: false,
+                description: "Font size in points, 1 to 200.",
+            },
+        ],
+        returns: "true, or nil and a reason string",
+        errors: &[
+            "INVALID_ARGUMENT: the text is empty, or a number is out of range or not finite",
+            "LIMIT_EXCEEDED: the text is longer than 256 bytes",
+            "UNSUPPORTED: this build has no render hook",
+        ],
+        permission: None,
+        capability: None,
+        example: "Larp.Draw.text(\"Ticks: 3\", 20, 40, 16)",
+    },
+    Entry {
+        table: "Larp.Draw",
+        name: "rect",
+        kind: Kind::Function,
+        summary: "Ask the host to draw one filled rectangle at a screen position.",
+        params: &[
+            Param {
+                name: "x",
+                ty: "integer",
+                optional: false,
+                description: "Screen x, in points from the left edge.",
+            },
+            Param {
+                name: "y",
+                ty: "integer",
+                optional: false,
+                description: "Screen y, in points from the top edge.",
+            },
+            Param {
+                name: "width",
+                ty: "number",
+                optional: false,
+                description: "Width in points, 0 to 10000.",
+            },
+            Param {
+                name: "height",
+                ty: "number",
+                optional: false,
+                description: "Height in points, 0 to 10000.",
+            },
+        ],
+        returns: "true, or nil and a reason string",
+        errors: &[
+            "INVALID_ARGUMENT: a number is negative, too large or not finite",
+            "UNSUPPORTED: this build has no render hook",
+        ],
+        permission: None,
+        capability: None,
+        example: "Larp.Draw.rect(20, 60, 120, 8)",
+    },
+    Entry {
+        table: "Larp.Draw",
+        name: "clear",
+        kind: Kind::Function,
+        summary: "Ask the host to remove everything this mod drew.",
+        params: &[],
+        returns: "true, or nil and a reason string",
+        errors: &["UNSUPPORTED: this build has no render hook"],
+        permission: None,
+        capability: None,
+        example: "Larp.Draw.clear()",
+    },
+];
+
+// ---- Larp.World -------------------------------------------------------------
+
+const WORLD: &[Entry] = &[
+    Entry {
+        table: "Larp.World",
+        name: "",
+        kind: Kind::Data,
+        summary: "Read the player and named world values. No game read hook exists yet, so the loader refuses every read with UNSUPPORTED.",
+        params: &[],
+        returns: "table",
+        errors: &[],
+        permission: None,
+        capability: None,
+        example: "local player = Larp.World.player()\nif player then\n    Larp.Log.info(\"x \" .. player.x)\nend",
+    },
+    Entry {
+        table: "Larp.World",
+        name: "player",
+        kind: Kind::Function,
+        summary: "Read where the player is and which way they face.",
+        params: &[],
+        returns: "table with x, y, z and heading, or nil and a reason string",
+        errors: &["UNSUPPORTED: this build has no game read hook"],
+        permission: None,
+        capability: None,
+        example: "local player, why = Larp.World.player()\nif player then\n    Larp.Log.info(player.x .. \", \" .. player.y)\nelse\n    Larp.Log.info(why)\nend",
+    },
+    Entry {
+        table: "Larp.World",
+        name: "get",
+        kind: Kind::Function,
+        summary: "Read one named world value that the host provides.",
+        params: &[Param {
+            name: "name",
+            ty: "string",
+            optional: false,
+            description: "1 to 64 bytes, letters, digits, dots, dashes and underscores.",
+        }],
+        returns: "string, or nil and a reason string",
+        errors: &[
+            "INVALID_ARGUMENT: the name is empty or holds another character",
+            "UNSUPPORTED: this build has no game read hook, or the host has no such value",
+        ],
+        permission: None,
+        capability: None,
+        example: "local weather, why = Larp.World.get(\"weather\")\nif weather then\n    Larp.Log.info(\"weather is \" .. weather)\nend",
+    },
+];
+
 // ---- Larp.Config and Larp.Diagnostics --------------------------------------
 
 const CONFIG: &[Entry] = &[Entry {
@@ -896,6 +1055,13 @@ pub const ENTRIES: &[Entry] = &[
     UI[1],
     UI[2],
     UI[3],
+    DRAW[0],
+    DRAW[1],
+    DRAW[2],
+    DRAW[3],
+    WORLD[0],
+    WORLD[1],
+    WORLD[2],
     CONFIG[0],
     DIAGNOSTICS[0],
     DIAGNOSTICS[1],

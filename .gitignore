@@ -2,3 +2,5 @@
 /package/mods/LarpHook.dll
 *.larpmod
 *.zip
+# The stand-in game keeps storage and config here.
+.larphook-mock/

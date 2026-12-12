@@ -1,0 +1,10 @@
+# World values for `larphook-cli mock --values scene.toml`.
+# A mod reads these with Larp.World.get, which needs no game data.
+weather = "rain"
+time_of_day = "dusk"
+
+[player]
+x = 12.5
+y = 0.0
+z = -4.0
+heading = 1.25

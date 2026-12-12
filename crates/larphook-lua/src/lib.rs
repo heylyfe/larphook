@@ -22,7 +22,9 @@ use larphook_core::logging::{LogLevel, Logger};
 use larphook_core::paths::{safe_join, validate_mod_id};
 use larphook_events::{EventBus, SubscriptionHandle};
 use larphook_host::audio::{AudioHandle, AudioHost, AudioRequest};
+use larphook_host::draw::DrawHost;
 use larphook_host::ui::{PromptHandle, PromptSpec, UiHost};
+use larphook_host::world::{WorldHost, check_value_name};
 use larphook_scheduler::{Scheduler, TimerHandle};
 use mlua::{Function, HookTriggers, Lua, MultiValue, RegistryKey, Table, Value, VmState};
 use serde_json::json;
@@ -254,6 +256,8 @@ pub struct ModScript {
     permissions: ModPermissions,
     audio: Arc<dyn AudioHost>,
     ui: Arc<dyn UiHost>,
+    draw: Arc<dyn DrawHost>,
+    world: Arc<dyn WorldHost>,
     audio_handles: Rc<RefCell<BTreeMap<u64, AudioHandle>>>,
     prompts: Rc<RefCell<BTreeMap<u64, PromptEntry>>>,
 }
@@ -281,6 +285,8 @@ impl ModScript {
         permissions: ModPermissions,
         audio: Arc<dyn AudioHost>,
         ui: Arc<dyn UiHost>,
+        draw: Arc<dyn DrawHost>,
+        world: Arc<dyn WorldHost>,
         config: serde_json::Value,
     ) -> LarpResult<Self> {
         validate_mod_id(id)?;
@@ -333,6 +339,8 @@ impl ModScript {
             permissions,
             audio,
             ui,
+            draw,
+            world,
             audio_handles: Rc::new(RefCell::new(BTreeMap::new())),
             prompts: Rc::new(RefCell::new(BTreeMap::new())),
         };
@@ -896,6 +904,96 @@ impl ModScript {
         }
         root.set("UI", ui).map_err(internal)?;
 
+        // ---- Larp.Draw (host-backed; the null backend refuses with UNSUPPORTED)
+        let draw = lua.create_table().map_err(internal)?;
+        {
+            let backend = Arc::clone(&self.draw);
+            draw.set(
+                "text",
+                lua.create_function(move |lua, (text, x, y, size): (String, f64, f64, f64)| {
+                    match backend.text(text, x as f32, y as f32, size as f32) {
+                        Ok(()) => Ok(single_value(Value::Boolean(true))),
+                        Err(error) => refused(lua, format!("{}: {}", error.code, error.message)),
+                    }
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        }
+        {
+            let backend = Arc::clone(&self.draw);
+            draw.set(
+                "rect",
+                lua.create_function(move |lua, (x, y, width, height): (f64, f64, f64, f64)| {
+                    match backend.rect(x as f32, y as f32, width as f32, height as f32) {
+                        Ok(()) => Ok(single_value(Value::Boolean(true))),
+                        Err(error) => refused(lua, format!("{}: {}", error.code, error.message)),
+                    }
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        }
+        {
+            let backend = Arc::clone(&self.draw);
+            draw.set(
+                "clear",
+                lua.create_function(move |lua, ()| match backend.clear() {
+                    Ok(()) => Ok(single_value(Value::Boolean(true))),
+                    Err(error) => refused(lua, format!("{}: {}", error.code, error.message)),
+                })
+                .map_err(internal)?,
+            )
+            .map_err(internal)?;
+        }
+        root.set("Draw", draw).map_err(internal)?;
+
+        // ---- Larp.World (host-backed reads; `nil, reason` without a game)
+        let world = lua.create_table().map_err(internal)?;
+        {
+            let backend = Arc::clone(&self.world);
+            world
+                .set(
+                    "player",
+                    lua.create_function(move |lua, ()| match backend.player() {
+                        Ok(view) => {
+                            let table = lua.create_table()?;
+                            table.set("x", view.position[0])?;
+                            table.set("y", view.position[1])?;
+                            table.set("z", view.position[2])?;
+                            table.set("heading", view.heading)?;
+                            Ok(single_value(Value::Table(table)))
+                        }
+                        Err(error) => refused(lua, format!("{}: {}", error.code, error.message)),
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        {
+            let backend = Arc::clone(&self.world);
+            world
+                .set(
+                    "get",
+                    lua.create_function(move |lua, name: String| {
+                        if let Err(error) = check_value_name(&name) {
+                            return Err(raise(lua, error));
+                        }
+                        match backend.value(&name) {
+                            Ok(value) => {
+                                Ok(single_value(Value::String(lua.create_string(&value)?)))
+                            }
+                            Err(error) => {
+                                refused(lua, format!("{}: {}", error.code, error.message))
+                            }
+                        }
+                    })
+                    .map_err(internal)?,
+                )
+                .map_err(internal)?;
+        }
+        root.set("World", world).map_err(internal)?;
+
         // ---- Larp.Config (read-only snapshot)
         let config_table = json_to_lua(lua, &config).map_err(internal)?;
         root.set("Config", config_table).map_err(internal)?;
@@ -1443,6 +1541,10 @@ pub struct ScriptHost {
     lifecycle: LifecycleState,
     audio: Arc<dyn AudioHost>,
     ui: Arc<dyn UiHost>,
+    draw: Arc<dyn DrawHost>,
+    world: Arc<dyn WorldHost>,
+    /// Timer callbacks that have run, over every script.
+    fired: u64,
     scripts: Vec<ModScript>,
 }
 
@@ -1463,6 +1565,9 @@ impl ScriptHost {
             lifecycle: LifecycleState::HostReady,
             audio: Arc::new(larphook_host::audio::NullAudio::new()),
             ui: Arc::new(larphook_host::ui::NullUi::new()),
+            draw: Arc::new(larphook_host::draw::NullDraw::new()),
+            world: Arc::new(larphook_host::world::NullWorld::new()),
+            fired: 0,
             scripts: Vec::new(),
         }
     }
@@ -1477,6 +1582,20 @@ impl ScriptHost {
     /// prompts.
     pub fn with_ui(mut self, ui: Arc<dyn UiHost>) -> Self {
         self.ui = ui;
+        self
+    }
+
+    /// Replace the drawing backend. The default refuses every call, because no
+    /// render hook exists.
+    pub fn with_draw(mut self, draw: Arc<dyn DrawHost>) -> Self {
+        self.draw = draw;
+        self
+    }
+
+    /// Replace the world-read backend. The default refuses every read, because
+    /// no game read hook exists.
+    pub fn with_world(mut self, world: Arc<dyn WorldHost>) -> Self {
+        self.world = world;
         self
     }
 
@@ -1540,6 +1659,8 @@ impl ScriptHost {
             permissions,
             Arc::clone(&self.audio),
             Arc::clone(&self.ui),
+            Arc::clone(&self.draw),
+            Arc::clone(&self.world),
             config,
         )?;
         let entry_path = safe_join(package_root, entry)?;
@@ -1594,7 +1715,8 @@ impl ScriptHost {
             script.pump_events();
             script.pump_prompts();
         }
-        let _ = self.scheduler.borrow_mut().tick(now_ms, budget);
+        let report = self.scheduler.borrow_mut().tick(now_ms, budget);
+        self.fired += report.ran as u64;
         for script in &mut self.scripts {
             script.flush_timers();
         }
@@ -1602,6 +1724,12 @@ impl ScriptHost {
 
     pub fn total_timers(&self) -> usize {
         self.scheduler.borrow().len()
+    }
+
+    /// Timer callbacks that have run, over every script, since the host
+    /// started. The command-line mock puts this number in its summary.
+    pub fn fired_timers(&self) -> u64 {
+        self.fired
     }
 }
 

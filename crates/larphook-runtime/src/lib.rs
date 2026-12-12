@@ -119,6 +119,17 @@ pub struct StartOptions {
     pub safe_mode: bool,
 }
 
+/// Backends a caller may inject into the script host. A `None` field keeps the
+/// loader default, which records or refuses and never touches a game. The
+/// command-line mock uses this to see every call a mod makes.
+#[derive(Clone, Default)]
+pub struct ScriptBackends {
+    pub audio: Option<Arc<dyn larphook_host::AudioHost>>,
+    pub ui: Option<Arc<dyn larphook_host::UiHost>>,
+    pub draw: Option<Arc<dyn larphook_host::DrawHost>>,
+    pub world: Option<Arc<dyn larphook_host::WorldHost>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct StartupReport {
     pub loaded: Vec<String>,
@@ -186,6 +197,19 @@ impl Runtime {
         host: Arc<dyn GameHost>,
         options: StartOptions,
         loader: Box<dyn NativePluginLoader>,
+    ) -> LarpResult<Startup> {
+        Self::start_with_backends(layout, host, options, loader, ScriptBackends::default())
+    }
+
+    /// Start with injected script backends. Without them the loader defaults
+    /// are used: audio and prompts are recorded by null backends, and drawing
+    /// and world reads are refused.
+    pub fn start_with_backends(
+        layout: Layout,
+        host: Arc<dyn GameHost>,
+        options: StartOptions,
+        loader: Box<dyn NativePluginLoader>,
+        backends: ScriptBackends,
     ) -> LarpResult<Startup> {
         layout.ensure_dirs()?;
         let (config, warnings) = Config::load(&layout.config_path());
@@ -359,6 +383,18 @@ impl Runtime {
             Arc::clone(&logger),
             capabilities.clone(),
         );
+        if let Some(audio) = backends.audio {
+            scripts = scripts.with_audio(audio);
+        }
+        if let Some(ui) = backends.ui {
+            scripts = scripts.with_ui(ui);
+        }
+        if let Some(draw) = backends.draw {
+            scripts = scripts.with_draw(draw);
+        }
+        if let Some(world) = backends.world {
+            scripts = scripts.with_world(world);
+        }
         let mut native = Vec::new();
         scripts.set_lifecycle(host.lifecycle_state());
 
@@ -478,6 +514,11 @@ impl Runtime {
 
     pub fn elapsed_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
+    }
+
+    /// Timer callbacks that have run since the runtime started.
+    pub fn fired_timers(&self) -> u64 {
+        self.scripts.fired_timers()
     }
 
     /// Reload one mod from its package folder. On failure the running script
