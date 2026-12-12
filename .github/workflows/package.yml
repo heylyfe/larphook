@@ -1,0 +1,38 @@
+name: Package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the zip to
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Build the zip and attach it
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the loader and the CLI
+        run: cargo build --release -p larphook-dll -p larphook-cli
+      - name: Make the zip
+        run: pwsh tools/package.ps1 -OutDir dist
+      - name: Keep the zip with the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: larphook-win64
+          path: dist/*.zip
+      - name: Attach the zip to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$env:TAG" dist/*.zip --clobber
