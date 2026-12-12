@@ -459,11 +459,12 @@ dependencies = [
 
 [[package]]
 name = "larphook-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "larphook-core",
  "larphook-diagnostics",
+ "larphook-events",
  "larphook-host",
  "larphook-packages",
  "larphook-runtime",
@@ -475,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "larphook-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "semver",
  "serde",
@@ -488,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "larphook-diagnostics"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "larphook-core",
  "serde",
@@ -499,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "larphook-dll"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "larphook-core",
  "larphook-runtime",
@@ -508,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "larphook-events"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "larphook-core",
  "serde_json",
@@ -517,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "larphook-host"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "larphook-core",
  "serde",
@@ -527,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "larphook-lua"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "larphook-core",
  "larphook-events",
@@ -541,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "larphook-packages"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ed25519-dalek",
  "larphook-core",
@@ -556,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "larphook-runtime"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "larphook-core",
  "larphook-diagnostics",
@@ -577,14 +578,14 @@ dependencies = [
 
 [[package]]
 name = "larphook-scheduler"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "larphook-core",
 ]
 
 [[package]]
 name = "larphook-win"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "larphook-core",
  "larphook-host",
