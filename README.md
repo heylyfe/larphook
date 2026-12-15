@@ -1,26 +1,35 @@
 # LarpHook
 
-A modding framework for LarpCity: a native `LarpHook.dll` that loads through
-the game's existing `mods\` loader, a sandboxed Lua 5.4 runtime with per-mod
-limits, a typed event bus, a budgeted scheduler, a package manager and a
-versioned C ABI for native plugins.
+A mod loader for LarpCity. `larphook.dll` is an ordinary native mod: LarpCity's
+`mods\` loader calls `LoadLibraryW` on every `.dll` and `.asi` it finds there at
+startup, and that starts the LarpHook runtime inside the game process. The
+runtime discovers and starts the installed packages in
+`Larp\mods\LarpHook\packages\`, runs Lua 5.4 mods in a sandbox with per-mod
+limits, writes a log file, and exposes a versioned C ABI for native packages.
 
-Tested end to end on Linux for every framework component. **Not yet run inside
-LarpCity**: this build environment has no Windows machine and no game
-installation. Read [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) before you
+LarpCity gives mods **no callbacks yet**: no draw, audio, prompt, frame, input
+or game-state interface. The loader runs safely without them, and those
+features are marked "not available" in the docs and refused by the API.
+
+The Windows CI job loads the built `larphook.dll` with `LoadLibraryW` in a
+normal Windows process and proves startup, package discovery, a Lua mod load,
+`framework.ready`, timer ticks and the log file. **Not yet run inside the real
+game from this repository**: this project has no game copy and never launches
+the game. Read [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) before you
 believe any claim about the game.
 
 ## The Bolt-On mod
 
 The gun-attachments mod, its loadout editor and its Blender models now live
 in their own repository: `heylyfe/larphook-bolt-on`. This repository is the
-loader only. The small samples in `examples/` stay here for tests.
+loader only. The small samples in `examples/` and `samples/` stay here for
+tests.
 
 ## What works today
 
 | Area | State |
 |---|---|
-| Loading `LarpHook.dll` through `Larp\mods` | Source complete; Windows build not produced here |
+| Loading `larphook.dll` through `Larp\mods` | Implemented. LarpCity v1.3.1 loads `.dll`/`.asi` from `Larp\mods`, `Larp\bin\mods` and `%LOCALAPPDATA%\larp\mods` with `LoadLibraryW`; no export is needed, only `DllMain`. Windows CI loads the built DLL with `LoadLibraryW` and checks runtime startup and package loading. In-game run not done here |
 | Config, logging with rotation, session recovery | Implemented, unit tested |
 | Event bus (order, isolation, bounded queue, re-entrancy) | Implemented, unit tested |
 | Scheduler (timers, budget, cancellation, coalescing) | Implemented, unit tested |
@@ -32,62 +41,124 @@ loader only. The small samples in `examples/` stay here for tests.
 | Executable hash pinning (`exe_hash`, `verify-executable`) | Implemented, unit tested |
 | Native plugin panic guard | Implemented, unit tested; catches panics only, a hard fault still ends the process |
 | Native C ABI v1 and SDK headers | Implemented; layout checked against the C header |
-| Native package init/shutdown (`security.allow_native_packages`) | Lifecycle tested with a mock loader; Windows loader ran on Windows x64 with the example DLL; in-game load not tested |
-| CLI: doctor, logs, mods, pack, install, create, new, run, verify-executable | Implemented; smoke tested |
+| Native package init/shutdown (`security.allow_native_packages`) | Lifecycle tested with a mock loader and a real Windows DLL; in-game load not tested |
+| CLI: doctor, logs, mods, pack, install, uninstall, disable/enable, trust, create, new, run, mock, verify-executable | Implemented; Windows CI runs doctor, install, ls, run and mock end to end |
 | Headless mod runner (`larphook-cli run`, fast deterministic clock) | Implemented, integration tested; no game hooks, null backends |
 | Mod scaffold (`larphook-cli new`) | Implemented, unit tested; the result packs, signs, loads and unloads |
-| Audio (`Larp.Audio`) | API and recording null backend implemented, unit tested; no sound is played (no game audio hook) |
-| Interaction prompts (`Larp.UI`) | Registry and recording null backend implemented, unit tested; nothing is drawn (no game draw hook) |
+| Game callbacks: draw, audio, prompt, frame, input, game state | Not available: LarpCity gives mods no callbacks yet. Calls are refused or recorded and do nothing |
 | In-game overlay / UI | Not implemented: no verified render hook |
-| Player, camera, world, entity APIs | Blocked: no verified game interface |
+| Player, camera, world, entity APIs | Not available: no verified game interface |
 
 Full detail: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
-## Install
+## Install in LarpCity (Windows, PowerShell only)
 
-LarpCity must be started with `run --execute`; the upstream loader only loads
-mods on that path, and `LARP_NO_MODS=1` still disables everything.
+No bash, WSL, Git Bash or MSYS is needed. LarpCity only loads mods on its
+`run --execute` path, and `LARP_NO_MODS=1` still disables every mod.
 
 ```text
-Larp/
-  bin/larp.exe
-  mods/
-    LarpHook.dll
-    LarpHook/
+Larp\
+  bin\larp.exe
+  mods\
+    larphook.dll
+    LarpHook\
       config.toml
       compatibility.toml
-      packages/
-        example.hello-world/
-      data/
-      logs/
-      cache/
+      packages\
+        example.hello-world\
+      data\
+      logs\larphook.log
+      cache\
 ```
 
-Copy `package/mods/*` into `Larp\mods\`. Never copy into the original game
-folder while the game is running. `tools/install.ps1` does the same with a
-backup and an uninstall record.
+Build the DLL first with the one-step command:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+Or use the release zip, which holds `larphook.dll`, `larphook-cli.exe`,
+`install.ps1`, `uninstall.ps1`, `LarpHook\config.toml`,
+`LarpHook\compatibility.toml`, the docs and the samples.
+
+Close LarpCity, then install from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install.ps1 -LarpRoot "C:\Larp"
+```
+
+`install.ps1` refuses while `larp.exe` runs, backs up replaced files, never
+touches other mods or game files, and records every path it wrote for
+`uninstall.ps1`. The release zip has the same helper at its root; run
+`powershell -ExecutionPolicy Bypass -File .\install.ps1 -LarpRoot "C:\Larp"`
+from the folder where you unpacked it.
+
+Copy a mod folder into `Larp\mods\LarpHook\packages\` (for example
+`samples\event-loop`), then check and start:
+
+```powershell
+.\package\tools\larphook-cli.exe --root C:\Larp doctor
+.\package\tools\larphook-cli.exe --root C:\Larp logs --tail 50
+```
+
+Start LarpCity through its normal `run --execute` launcher. The log is
+`Larp\mods\LarpHook\logs\larphook.log`.
+
+A DLL placed in `Larp\bin\mods` maps back to the same `Larp\mods\LarpHook`
+folder. A DLL in `%LOCALAPPDATA%\larp\mods` uses
+`%LOCALAPPDATA%\larp\mods\LarpHook`; pass `--root "$env:LOCALAPPDATA\larp"` to
+the CLI for that copy. Never copy while the game is running, and never edit
+game files.
 
 ## Build
 
 Windows x64 with the pinned toolchain and the MSVC build tools:
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+`build.ps1` runs `cargo fmt --all -- --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace` and the release build,
+then copies the outputs to `package\mods` and `package\tools` and writes
+`SHA256SUMS.txt`. It works in Windows PowerShell 5.1 with no other shell.
+Speed it up with `-SkipTests`.
+
+The raw Cargo commands are the same everywhere:
+
+```powershell
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo build -p larphook-dll
 cargo test --workspace
 cargo build --workspace --release -p larphook-dll -p larphook-cli
 ```
 
-The Lua runtime is compiled from source by `mlua`, so the MSVC C++ tools are
-required. On Linux (no game) the same commands build and test every crate.
+On Linux the same commands build and test every crate. The Lua runtime is
+compiled from source by `mlua`, so the MSVC C++ tools are required on Windows.
+
+Build the release zip on Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\package.ps1 -OutDir dist
+```
+
+Run the Windows end-to-end check (PowerShell only, fake Larp folder in a
+temporary directory, never starts the game):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\e2e.ps1
+```
 
 ## Documentation
 
-- [docs/UPSTREAM_ANALYSIS.md](docs/UPSTREAM_ANALYSIS.md): what the loader does, with source lines
+- [docs/UPSTREAM_ANALYSIS.md](docs/UPSTREAM_ANALYSIS.md): what LarpCity v1.3.1 does, with source references
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): crates, threads, startup sequence
 - [docs/API_REFERENCE.md](docs/API_REFERENCE.md): Lua API and C ABI
 - [docs/MOD_AUTHORS.md](docs/MOD_AUTHORS.md): short guide for mod authors
 - [docs/MOD_AUTHOR_GUIDE.md](docs/MOD_AUTHOR_GUIDE.md): package format and examples
+- [docs/MOCK.md](docs/MOCK.md): the stand-in game for testing mods
+- [docs/TESTING_YOUR_MOD.md](docs/TESTING_YOUR_MOD.md): checks without the game
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md): measured hot-path numbers and what they include
 - [samples/](samples/): three small mods that load, run and unload cleanly
 - [docs/MOD_LOADER_ROADMAP.md](docs/MOD_LOADER_ROADMAP.md): every loader job, done, missing or blocked
