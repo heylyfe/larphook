@@ -16,7 +16,7 @@ says what the block is for.
 - The lint name `unsafe_op_in_unsafe_fn` is not a token occurrence and is not
   counted.
 
-Total unsafe occurrences: 61
+Total unsafe occurrences: 64
 
 ## Where they are
 
@@ -36,16 +36,19 @@ Total unsafe occurrences: 61
 | 89 | Test-only host `has_capability` function with a C signature. |
 | 93 | Test-only host `version` function that returns a static pointer. |
 
-### `crates/larphook-dll/src/lib.rs` (6)
+### `crates/larphook-dll/src/lib.rs` (9)
 
 | Line | Purpose |
 |---|---|
-| 28 | `#[unsafe(no_mangle)]` keeps the exported `DllMain` name that Windows calls. |
-| 33 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
-| 63 | Calls `module_path` with the module handle Windows gave to `DllMain` to find the DLL path. |
-| 86 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
-| 100 | Test-only `unsafe extern "system"` block that imports `LoadLibraryW` for the in-process DLL tests. |
-| 169 | Test-only call to `LoadLibraryW` with a live NUL-terminated path to the built DLL. |
+| 87 | `unsafe extern "system"` block that imports `OutputDebugStringW` for the debug output fallback. |
+| 97 | Calls `OutputDebugStringW` with a live NUL-terminated UTF-16 string. |
+| 112 | `#[unsafe(no_mangle)]` keeps the exported `DllMain` name that Windows calls. |
+| 118 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
+| 129 | Calls `module_path` with the module handle to find the log path after the startup thread fails. |
+| 154 | Calls `module_path` with the module handle Windows gave to `DllMain` to find the DLL path. |
+| 178 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
+| 258 | Test-only `unsafe extern "system"` block that imports `LoadLibraryW` for the in-process DLL tests. |
+| 327 | Test-only call to `LoadLibraryW` with a live NUL-terminated path to the built DLL. |
 
 ### `crates/larphook-host/src/native.rs` (6)
 
