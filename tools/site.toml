@@ -7,8 +7,8 @@
 # `cargo run -q -p larphook-lua --bin larphook-apidoc`.
 
 intro = [
-  "LarpHook is a mod loader for LarpCity. It loads packaged Lua mods in a sandbox, checks their signatures against a trust store, and gives each mod one documented API.",
-  "The loader, the CLI and the docs work and are tested on Linux and Windows. Nothing inside the game works yet, because there is no verified game hook.",
+  "LarpHook is a mod loader for LarpCity. LarpCity loads larphook.dll from Larp\\mods at startup (LoadLibraryW, DllMain only), and the loader starts packaged Lua mods in a sandbox, checks signatures against a trust store, and gives each mod one documented API.",
+  "The loader, the CLI and the docs work and are tested on Linux and Windows, including a real LoadLibraryW startup test. LarpCity gives mods no callbacks yet, so drawing, sound, prompts on screen, frame ticks and game state do not work inside the game.",
 ]
 
 [release]
@@ -76,5 +76,5 @@ name = "The docs"
 detail = "The guides and the API page are generated from the code. A test fails when they drift."
 
 [[missing]]
-name = "Anything inside the game"
-detail = "No verified game hook exists yet. Drawing, sound, prompts, input, the frame loop and player or world reads reach a stand-in at most, never the game, so a mod cannot see or change anything inside LarpCity."
+name = "Game callbacks: draw, audio, prompt, frame, input, state"
+detail = "LarpCity v1.3.1 gives mods no callbacks. Drawing, sound, on-screen prompts, input, the frame loop and player or world reads are refused or recorded and do nothing inside the game; only the mock stand-in answers them."

@@ -1,5 +1,6 @@
 # Remove LarpHook files that this toolkit installed.
 # Usage: powershell -ExecutionPolicy Bypass -File tools\uninstall.ps1 -LarpRoot "C:\Larp" [-PurgeData] [-RestoreBackup]
+# Works in Windows PowerShell 5.1; no bash or other Unix tools are used.
 
 param(
     [Parameter(Mandatory = $true)][string]$LarpRoot,
@@ -8,6 +9,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Get-RelativeTo([string]$Base, [string]$Path) {
+    $baseFull = [System.IO.Path]::GetFullPath($Base).TrimEnd('\', '/')
+    $pathFull = [System.IO.Path]::GetFullPath($Path)
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    if (-not $pathFull.StartsWith($baseFull + $separator, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Path $Path is outside $Base"
+    }
+    return $pathFull.Substring($baseFull.Length + 1)
+}
 
 $LarpRoot = (Resolve-Path -LiteralPath $LarpRoot).Path
 if (Get-Process -Name 'larp' -ErrorAction SilentlyContinue) {
@@ -24,7 +35,8 @@ $removed = 0
 foreach ($line in Get-Content -LiteralPath $record) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $target = [System.IO.Path]::GetFullPath((Join-Path $LarpRoot $line))
-    if (-not $target.StartsWith($LarpRoot + [System.IO.Path]::DirectorySeparatorChar)) {
+    $prefix = $LarpRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $target.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         Write-Warning "Refused path outside the Larp folder: $line"
         continue
     }
@@ -46,12 +58,12 @@ if ($PurgeData) {
 }
 
 if ($RestoreBackup) {
-    $backups = Get-ChildItem -LiteralPath $hook -Directory -Filter '.install-backup-*' -ErrorAction SilentlyContinue |
-        Sort-Object Name -Descending
+    $backups = @(Get-ChildItem -LiteralPath $hook -Directory -Filter '.install-backup-*' -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending)
     if ($backups.Count -gt 0) {
         $latest = $backups[0].FullName
         Get-ChildItem -LiteralPath $latest -Recurse -File | ForEach-Object {
-            $relative = [System.IO.Path]::GetRelativePath($latest, $_.FullName)
+            $relative = Get-RelativeTo $latest $_.FullName
             $target = Join-Path $LarpRoot $relative
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
             Copy-Item -LiteralPath $_.FullName -Destination $target -Force
