@@ -294,13 +294,13 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
     }
 
     // ---- Loader build
-    let dll = layout.mods_dir().join("LarpHook.dll");
+    let dll = layout.mods_dir().join("larphook.dll");
     if dll.is_file() {
         let size = fs::metadata(&dll).map(|meta| meta.len()).unwrap_or(0);
         report.ok(
             "loader build",
             format!(
-                "larphook-cli {}, LarpHook.dll {size} bytes in {}",
+                "larphook-cli {}, larphook.dll {size} bytes in {}",
                 env!("CARGO_PKG_VERSION"),
                 layout.mods_dir().display()
             ),
@@ -309,7 +309,7 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
         report.fail(
             "loader build",
             format!("{} is missing", dll.display()),
-            "Copy LarpHook.dll into mods\\ next to the LarpHook folder.",
+            "Copy larphook.dll into mods\\ next to the LarpHook folder.",
         );
     }
 
