@@ -4,11 +4,6 @@ This page is the short guide. The long reference is
 [API_REFERENCE.md](API_REFERENCE.md), and [MOD_AUTHOR_GUIDE.md](MOD_AUTHOR_GUIDE.md)
 has more detail on packages and signing.
 
-Open [api.html](api.html) for the API lookup page: every table and function,
-its parameters, what it returns, the errors it raises, the permission it needs
-and one example. The page has a filter box and works from disk, with no
-network.
-
 ## Folder layout
 
 A mod is one folder:
@@ -94,7 +89,7 @@ package and shows a `FAIL` when a permission is not allowed by
 
 ## API
 
-Open [api.html](api.html) and type a name in the filter box to find one call.
+The [API reference](API_REFERENCE.md) lists every call, with its errors.
 The short list:
 
 All calls are on the script thread and none blocks the game.

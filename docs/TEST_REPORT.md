@@ -8,7 +8,7 @@ Windows PowerShell 5.1, no bash).
 
 ```text
 cargo test --workspace
-391 passed, 0 failed (9 ignored benchmarks)
+367 passed, 0 failed (9 ignored benchmarks)
 ```
 
 | Crate / suite | Tests |
@@ -21,11 +21,10 @@ cargo test --workspace
 | `larphook-events` | 9 |
 | `larphook-fuzz` (seeds and mutation runs) | 4 |
 | `larphook-host` | 28 |
-| `larphook-lua` (unit) | 41 |
-| `larphook-lua` (API doc, site page) | 15 |
+| `larphook-lua` (unit) | 32 |
 | `larphook-packages` (unit, hardening, signing, supply) | 73 |
 | `larphook-runtime` (unit) | 16 |
-| `larphook-runtime` (assets, config reload, examples, exe hash, unload, native, native guard, refusals, reload, sample, samples, shipped compatibility, signature, watch) | 56 |
+| `larphook-runtime` (assets, config reload, examples, exe hash, unload, native, native guard, refusals, reload, sample, samples, shipped compatibility, signature, watch) | 50 |
 | `larphook-scheduler` | 9 |
 
 Two tests exist only on Windows and run there in CI:
@@ -109,10 +108,8 @@ maps back to `Larp\mods\LarpHook`.
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` (Linux) | 391 pass, 0 fail, 9 ignored |
-| `cargo run -q -p larphook-lua --bin larphook-apidoc` then git diff on `docs/api.html`, `docs/index.html` | Pass in Linux CI |
+| `cargo test --workspace` (Linux) | 367 pass, 0 fail, 9 ignored |
 | Local C ABI layout (C compiler, Linux) | Pass; run by Linux CI |
-| Linux CI release asset check (`tools/site.toml` vs GitHub release `v0.5.0`) | Run by Linux CI |
 | Windows `build.ps1`: format, clippy, tests, debug DLL build, release build, checksums | Run by Windows CI on `windows-latest` |
 | Windows in-process DLL test (`LARPHOOK_TEST_DLL`, real `LoadLibraryW`) | Run by Windows CI |
 | Windows `tools\package.ps1 -OutDir dist` | Run by Windows CI |

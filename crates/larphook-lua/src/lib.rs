@@ -31,10 +31,6 @@ use larphook_scheduler::{Scheduler, TimerHandle};
 use mlua::{Function, HookTriggers, Lua, MultiValue, RegistryKey, Table, Value, VmState};
 use serde_json::json;
 
-pub mod api;
-pub mod api_page;
-pub mod site;
-
 thread_local! {
     /// The mod whose Lua code is running on this thread. A host that records
     /// calls reads it, so each line can name the mod that made the call.
@@ -1443,40 +1439,6 @@ impl ModScript {
         self.subscriptions.borrow().len()
     }
 
-    /// Every name the installed `Larp` table exposes, with its kind, plus the
-    /// `print` global. Keys look like `Larp.Storage.set`, `Larp.Timer` and
-    /// `print`.
-    ///
-    /// `docs/api.html` is built from [`api::ENTRIES`]; the test in
-    /// `tests/api_doc.rs` compares this map with that table both ways, so the
-    /// page and the state cannot drift apart.
-    pub fn api_surface(&self) -> BTreeMap<String, api::Kind> {
-        let mut out = BTreeMap::new();
-        if let Ok(root) = self.lua.globals().get::<Table>("Larp") {
-            for pair in root.pairs::<String, Value>() {
-                let Ok((name, value)) = pair else { continue };
-                if let Value::Table(table) = &value {
-                    out.insert(format!("Larp.{name}"), api::Kind::Data);
-                    for inner in table.pairs::<String, Value>() {
-                        let Ok((inner_name, inner_value)) = inner else {
-                            continue;
-                        };
-                        out.insert(
-                            format!("Larp.{name}.{inner_name}"),
-                            surface_kind(&inner_value),
-                        );
-                    }
-                } else {
-                    out.insert(format!("Larp.{name}"), surface_kind(&value));
-                }
-            }
-        }
-        if let Ok(Value::Function(_)) = self.lua.globals().get::<Value>("print") {
-            out.insert("print".to_owned(), api::Kind::Function);
-        }
-        out
-    }
-
     fn reset_fuel(&self) {
         self.fuel.set(self.limits.instruction_limit);
     }
@@ -1492,14 +1454,6 @@ impl ModScript {
             &failure.message,
         );
         failure
-    }
-}
-
-fn surface_kind(value: &Value) -> api::Kind {
-    match value {
-        Value::Function(_) => api::Kind::Function,
-        Value::Table(_) => api::Kind::Data,
-        _ => api::Kind::Value,
     }
 }
 

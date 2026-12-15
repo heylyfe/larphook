@@ -24,35 +24,6 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
-      - name: Pages are current
-        run: |
-          cargo run -q -p larphook-lua --bin larphook-apidoc
-          git diff --exit-code -- docs/api.html docs/index.html
-      - name: The site names the real release asset
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $text = Get-Content tools/site.toml -Raw
-          function Get-Value([string]$key) {
-              $pattern = '(?m)^{0}\s*=\s*"([^"]+)"' -f [regex]::Escape($key)
-              $m = [regex]::Match($text, $pattern)
-              if (-not $m.Success) { throw "site.toml has no $key" }
-              return $m.Groups[1].Value
-          }
-          $tag = Get-Value 'tag'
-          $assetName = Get-Value 'asset'
-          $size = [int64]([regex]::Match($text, '(?m)^size\s*=\s*(\d+)').Groups[1].Value)
-          $sha = Get-Value 'sha256'
-          $release = gh api "repos/heylyfe/larphook/releases/tags/$tag" | ConvertFrom-Json
-          $asset = $release.assets | Where-Object { $_.name -eq $assetName }
-          if (-not $asset) { throw "release $tag has no asset $assetName" }
-          if ($asset.size -ne $size) { throw "asset size $($asset.size) does not match site.toml $size" }
-          $digest = [string]$asset.digest
-          if ($digest -and ($digest -replace '^sha256:', '') -ne $sha) {
-              throw "asset digest $digest does not match site.toml $sha"
-          }
-          Write-Host "asset ok: $($asset.size) bytes $digest"
       - name: Build cdylib and CLI
         run: cargo build --workspace --release -p larphook-dll -p larphook-cli
       - name: C ABI layout

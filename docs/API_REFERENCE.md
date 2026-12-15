@@ -1,9 +1,6 @@
 # API reference
 
-Every Lua name is also on one page with a filter box and a copy button:
-[api.html](api.html). That page is generated from
-`crates/larphook-lua/src/api.rs`, and a test fails when the page and the Lua
-state disagree.
+This page lists the Lua API and the C ABI.
 
 ## Lua (API version 1)
 

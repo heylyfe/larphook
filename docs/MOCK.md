@@ -222,4 +222,4 @@ place where they do something, and it records instead of drawing.
 
 - [TESTING_YOUR_MOD.md](TESTING_YOUR_MOD.md): the manual checks, with the game.
 - [MOD_AUTHORS.md](MOD_AUTHORS.md): the manifest, permissions and signing.
-- [api.html](api.html): every call, with its errors.
+- [API_REFERENCE.md](API_REFERENCE.md): every call, with its errors.
