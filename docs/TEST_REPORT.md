@@ -197,14 +197,12 @@ Release build, Linux container, framework only. These are not game measurements.
 
 | Measurement | Result |
 |---|---|
-| Idle runtime tick (scheduler + event pump) | 830 ns |
-| Script call, empty timer body | 1.24 µs |
-| Event dispatch, 10 listeners | 5.91 µs (591 ns each) |
-| Event dispatch, 100 subscribers | 50.5 µs (505 ns each) |
-| 1000 timers due in one tick | 1.66 ms (1.66 µs each) |
-| Storage set / get, one key | 75.1 µs / 12.2 µs |
-| Hot reload | 1.14 ms |
-| Log line | 2.46 µs |
+| Idle runtime tick (scheduler + event pump) | 259 ns |
+| Script call, empty timer body | 407 ns |
+| Event dispatch, 10 listeners | 888 ns (89 ns each) |
+| Event dispatch, 100 subscribers | 9.84 µs (98 ns each) |
+| 1000 timers due in one tick | 232 µs (232 ns each) |
+| Storage set / get, one key | 72.9 µs / 6.78 µs |
 | Hot reload | 303 µs |
 | Log line | 1.29 µs |
 
