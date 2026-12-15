@@ -8,7 +8,7 @@ Windows PowerShell 5.1, no bash).
 
 ```text
 cargo test --workspace
-367 passed, 0 failed (9 ignored benchmarks)
+368 passed, 0 failed (9 ignored benchmarks)
 ```
 
 | Crate / suite | Tests |
@@ -25,12 +25,16 @@ cargo test --workspace
 | `larphook-packages` (unit, hardening, signing, supply) | 73 |
 | `larphook-runtime` (unit) | 16 |
 | `larphook-runtime` (assets, config reload, examples, exe hash, unload, native, native guard, refusals, reload, sample, samples, shipped compatibility, signature, watch) | 50 |
+| `larphook-runtime` (`read_only`) | 1 |
 | `larphook-scheduler` | 9 |
 
-Two tests exist only on Windows and run there in CI:
-`the_dll_starts_the_runtime_and_loads_a_package_when_loaded` (in-process
-`LoadLibraryW` of the built `larphook.dll`) and
-`the_windows_loader_initialises_a_real_plugin_dll` (native example DLL).
+The in-process DLL tests exist only on Windows and run there in CI:
+`the_dll_starts_the_runtime_and_loads_a_package_when_loaded`,
+`the_dll_finds_its_own_folder_when_the_working_directory_is_elsewhere`,
+`the_dll_still_loads_when_logs_cannot_be_written` and
+`two_copies_of_the_dll_start_the_runtime_only_once` (all use `LoadLibraryW` on
+the built `larphook.dll`). The native loader test
+`the_windows_loader_initialises_a_real_plugin_dll` also exists only on Windows.
 
 Coverage includes: config migration and quarantine, log rotation, event ordering
 and panic isolation, bounded queues, timer coalescing, dependency cycles and
@@ -100,7 +104,12 @@ prompt can be listed, activated, removed and is removed when the mod unloads.
 The shipped compatibility test checks that `package/mods/LarpHook/compatibility.toml`
 names `v1.3.1`, `x86_64`, adapter version `0.5.0` and keeps every game
 capability false. The path test checks that a DLL in `Larp\bin\mods\larphook.dll`
-maps back to `Larp\mods\LarpHook`.
+maps back to `Larp\mods\LarpHook`. The read-only startup test blocks the data,
+logs and cache folders with files and proves the runtime still starts and loads
+a package. The Windows DLL tests prove the log appears beside the DLL when the
+working directory is another folder with a space, that a blocked log and cache
+folder still lets the DLL and its package load, and that copies in `Larp\mods`
+and `Larp\bin\mods` start the runtime only once.
 
 ## Checks run
 
@@ -108,10 +117,10 @@ maps back to `Larp\mods\LarpHook`.
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` (Linux) | 367 pass, 0 fail, 9 ignored |
+| `cargo test --workspace` (Linux) | 368 pass, 0 fail, 9 ignored |
 | Local C ABI layout (C compiler, Linux) | Pass; run by Linux CI |
 | Windows `build.ps1`: format, clippy, tests, debug DLL build, release build, checksums | Run by Windows CI on `windows-latest` |
-| Windows in-process DLL test (`LARPHOOK_TEST_DLL`, real `LoadLibraryW`) | Run by Windows CI |
+| Windows in-process DLL tests (`LARPHOOK_TEST_DLL`, real `LoadLibraryW`: normal folder, another working directory with a space, blocked log folder, two copies) | Run by Windows CI |
 | Windows `tools\package.ps1 -OutDir dist` | Run by Windows CI |
 | Windows `tools\e2e.ps1`: `install.ps1`, `doctor`, `mods pack`, `install`, `ls`, `run`, `mock` | Run by Windows CI |
 | Windows native SDK example: `cmake -S examples/native-example -B build-native -A x64` and `cmake --build build-native --config Release` | Run by Windows CI |
@@ -171,22 +180,33 @@ After a pass, update the native lifecycle row in `docs/COMPATIBILITY.md` and
 remove the "not tested" marker. A DLL placed in `Larp\mods\` still gets no init
 or shutdown call; record that as a separate case.
 
-## In-process DLL test (Windows CI)
+## In-process DLL tests (Windows CI)
 
-The Windows test copies the built `larphook.dll` into
-`<temp>\mods\larphook.dll`, copies `samples\event-loop` into
-`<temp>\mods\LarpHook\packages\sample.event-loop`, writes a minimal
-`config.toml` and a stub `bin\larp.exe`, then calls `LoadLibraryW` on the DLL.
-It waits up to 20 seconds for the log file to contain:
+Each Windows test copies the built `larphook.dll` into a fake Larp folder,
+copies `samples\event-loop` into `mods\LarpHook\packages\sample.event-loop`,
+writes a minimal `config.toml` and a stub `bin\larp.exe`, then calls
+`LoadLibraryW` on the DLL. The tests run one at a time because they share the
+process working directory.
 
-- `[packages] [sample.event-loop] loaded`
-- `event loop ready in`
-- `loop tick 1`
+1. Normal load: waits up to 20 seconds for the log file to contain
+   `[packages] [sample.event-loop] loaded`, `event loop ready in` and
+   `loop tick 1`. It checks that the log says `LarpHook` and that startup notes
+   the missing `compatibility.toml`.
+2. Working directory elsewhere: the Larp folder and the working directory both
+   have spaces in their names. It checks that the log appears in
+   `<root>\mods\LarpHook\logs\larphook.log` and that the working directory stays
+   empty.
+3. Blocked log and cache folders: files sit where the `logs` and `cache`
+   folders go. It checks that `LoadLibraryW` succeeds and that
+   `data\session.json` reaches stage `running` with `sample.event-loop` in
+   `loaded_mods`.
+4. Two copies: one DLL in `Larp\mods` and one in `Larp\bin\mods`. It checks
+   that the package load line and the startup line each appear once, and that
+   `Larp\bin\mods\LarpHook` is not created.
 
-It also checks that the log says `LarpHook` and that startup notes the missing
-`compatibility.toml`. No game process is started, no game files are used, and
-the temporary folder is left for the OS to clean after process exit because
-the loaded DLL stays mapped.
+No game process is started, no game files are used, and each temporary folder
+is left for the OS to clean after process exit because the loaded DLL stays
+mapped.
 
 ## Benchmarks
 

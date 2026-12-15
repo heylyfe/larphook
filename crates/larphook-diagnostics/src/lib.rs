@@ -31,6 +31,24 @@ pub struct SessionRecord {
 pub struct SessionTracker {
     path: PathBuf,
     record: SessionRecord,
+    persist_enabled: bool,
+}
+
+fn new_record(framework_version: &str, host_fingerprint: &str) -> SessionRecord {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    SessionRecord {
+        session_id: format!("{}-{}", std::process::id(), now.as_nanos()),
+        framework_version: framework_version.to_owned(),
+        host_fingerprint: host_fingerprint.to_owned(),
+        stage: "starting".to_owned(),
+        loaded_mods: Vec::new(),
+        last_package: None,
+        clean_shutdown: false,
+        started_unix: now.as_secs(),
+        startup_errors: Vec::new(),
+    }
 }
 
 impl SessionTracker {
@@ -48,24 +66,38 @@ impl SessionTracker {
                 parent.display()
             )))?;
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let record = SessionRecord {
-            session_id: format!("{}-{}", std::process::id(), now.as_nanos()),
-            framework_version: framework_version.to_owned(),
-            host_fingerprint: host_fingerprint.to_owned(),
-            stage: "starting".to_owned(),
-            loaded_mods: Vec::new(),
-            last_package: None,
-            clean_shutdown: false,
-            started_unix: now.as_secs(),
-            startup_errors: Vec::new(),
+        let record = new_record(framework_version, host_fingerprint);
+        let tracker = Self {
+            path,
+            record,
+            persist_enabled: true,
         };
-        let tracker = Self { path, record };
         tracker.persist()?;
         let previous = previous.filter(|record| !record.clean_shutdown);
         Ok((tracker, previous))
+    }
+
+    /// Start a session without failing when `data/session.json` cannot be
+    /// written. The returned error is for one log line; startup continues.
+    pub fn begin_best_effort(
+        path: impl Into<PathBuf>,
+        framework_version: &str,
+        host_fingerprint: &str,
+    ) -> (Self, Option<SessionRecord>, Option<LarpError>) {
+        let path = path.into();
+        let previous = read_session(&path);
+        let record = new_record(framework_version, host_fingerprint);
+        let mut tracker = Self {
+            path,
+            record,
+            persist_enabled: true,
+        };
+        let warning = tracker.persist().err();
+        if warning.is_some() {
+            tracker.persist_enabled = false;
+        }
+        let previous = previous.filter(|record| !record.clean_shutdown);
+        (tracker, previous, warning)
     }
 
     pub fn record(&self) -> &SessionRecord {
@@ -97,6 +129,9 @@ impl SessionTracker {
     }
 
     fn persist(&self) -> LarpResult<()> {
+        if !self.persist_enabled {
+            return Ok(());
+        }
         let text = serde_json::to_string_pretty(&self.record)
             .map_err(|error| LarpError::new(ErrorCode::InternalError, error.to_string()))?;
         let temporary = self.path.with_extension("json.tmp");

@@ -33,10 +33,19 @@ thread; every game operation is refused by `DetachedHost`.
 - Everything Lua, timers and packages run on the init thread. The game thread is
   never entered, so no thread-affinity rule can be broken by a script.
 - `DllMain` does three things only: disable thread notifications, start the
-  thread, and store an atomic flag on detach. A panic in the startup thread is
-  caught and logged so it cannot end the game process.
-- The DLL derives `<Larp>` from its own path (`Larp\mods\larphook.dll` or
+  thread, and store an atomic flag on detach. It always returns `TRUE`. A panic
+  in the startup thread is caught and logged so it cannot end the game process.
+- The DLL gets its own path from the module handle Windows gives to `DllMain`.
+  It never uses the current working directory or `argv[0]`, so spaces in the
+  path and a launcher in another folder are safe.
+- The DLL derives `<Larp>` from that path (`Larp\mods\larphook.dll` or
   `Larp\bin\mods\larphook.dll`) and uses `Larp\mods\LarpHook` for all files.
+  A DLL in `Larp\bin\mods` maps back to `Larp\mods\LarpHook`.
+- One named mutex per Larp folder and process lets only one copy start the
+  runtime. A second copy of the DLL returns without starting a second runtime.
+- Folder creation, the log and `session.json` are best effort. If one cannot
+  be written, startup logs a warning when it can and still loads packages.
+  There is no fallback outside the LarpHook folder.
 - The ABI statics are set before any plugin can resolve `LarpHook_GetAPI`.
 
 ## Startup sequence
@@ -55,8 +64,10 @@ ensure directories
   dispatch framework.ready, then mod.enabled per mod
 ```
 
-Any single package failure is recorded and skipped; the rest continue. A failure
-before the script host exists returns a diagnostic and no runtime.
+Any single package failure is recorded and skipped; the rest continue. A
+failure to write the log, a folder or `session.json` does not stop startup:
+the runtime continues without that file. A failure before the script host
+exists returns a diagnostic and no runtime, unless it is only a write error.
 
 ## Event bus
 
@@ -122,7 +133,9 @@ LarpHook loads native packages from `packages/` itself when
 The loader sits behind a `NativePluginLoader` trait so Linux tests use a mock.
 The loader ran on Windows x64 with the example DLL; loading inside the game is
 not tested. The built `larphook.dll` is loaded with `LoadLibraryW` in Windows CI
-to prove runtime startup and package loading in a normal process.
+to prove runtime startup and package loading in a normal process, from another
+working directory with a space, with blocked log and cache folders, and with
+a second copy in `Larp\bin\mods` that must not start a second runtime.
 
 ## Deliberate non-features
 

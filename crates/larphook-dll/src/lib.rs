@@ -1,7 +1,9 @@
-//! `larphook.dll`: the native mod that LarpCity's `mods\` loader picks up.
+//! `larphook.dll`: the native mod that LarpCity's `mods\\` loader picks up.
 //!
-//! `DllMain` stays minimal. It disables thread notifications and starts the
-//! runtime on its own thread, because the loader lock is held during attach.
+//! `DllMain` stays minimal. It disables thread notifications, takes the
+//! module handle Windows passes, and starts the runtime on its own thread,
+//! because the loader lock is held during attach. The path of the DLL comes
+//! from that module handle, never from the working directory or `argv[0]`.
 //! Nothing else happens here. See `docs/UPSTREAM_ANALYSIS.md` for the verified
 //! loader behaviour this relies on.
 
@@ -33,9 +35,17 @@ mod windows_impl {
             DLL_PROCESS_ATTACH => {
                 // SAFETY: `module` is this DLL's own handle on attach.
                 unsafe { larphook_win::disable_thread_library_calls(module) };
-                let _ = std::thread::Builder::new()
-                    .name("larphook-init".into())
-                    .spawn(start);
+                // A failed spawn or a second attach must not fail the game's
+                // load of the DLL. DllMain always returns TRUE.
+                if !STARTED.swap(true, Ordering::SeqCst) {
+                    let module = module as usize;
+                    let spawned = std::thread::Builder::new()
+                        .name("larphook-init".into())
+                        .spawn(move || start(module));
+                    if spawned.is_err() {
+                        STARTED.store(false, Ordering::SeqCst);
+                    }
+                }
             }
             DLL_PROCESS_DETACH => {
                 // Under the loader lock: only an atomic store is allowed here.
@@ -46,17 +56,14 @@ mod windows_impl {
         1
     }
 
-    fn start() {
-        if STARTED.swap(true, Ordering::SeqCst) {
-            return;
-        }
+    fn start(module: usize) {
         // A panic in the init thread must not end the game process. The
         // runtime catches errors and writes them to the log; this catches a
         // panic that escaped before the logger existed.
         let outcome = std::panic::catch_unwind(|| {
-            // SAFETY: `DllMain` is inside this DLL, so its address is valid.
-            let Some(dll) = (unsafe { larphook_win::module_path_of(DllMain as *const c_void) })
-            else {
+            // SAFETY: `module` is the handle Windows passed to DllMain, and
+            // the module stays loaded for the life of the process.
+            let Some(dll) = (unsafe { larphook_win::module_path(module as *mut c_void) }) else {
                 return;
             };
             larphook_runtime::start_from_dll(&dll);
@@ -89,10 +96,19 @@ mod tests {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, MutexGuard};
     use std::time::{Duration, Instant};
 
     unsafe extern "system" {
         fn LoadLibraryW(path: *const u16) -> *mut c_void;
+    }
+
+    /// Tests share one process and one working directory, so they run one at a
+    /// time. Each test keeps its own temp folder, and its own DLL copy.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn serial() -> MutexGuard<'static, ()> {
+        TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner())
     }
 
     /// The built loader DLL: `LARPHOOK_TEST_DLL` when set, else the debug
@@ -120,22 +136,15 @@ mod tests {
         }
     }
 
-    /// Load the real DLL with `LoadLibraryW`, as LarpCity's `mods\` loader
-    /// does. `DllMain` must start the runtime, discover the package in the
-    /// normal `mods\LarpHook\packages` folder, load it, deliver
-    /// `framework.ready` and tick its timer, with no callbacks from the host.
-    #[test]
-    fn the_dll_starts_the_runtime_and_loads_a_package_when_loaded() {
+    /// Build a fake `Larp` folder with the DLL in `mods\larphook.dll`, the
+    /// sample package, and all normal folders.
+    fn prepare_root(root: &Path) -> PathBuf {
         let dll = dll_path();
         assert!(
             dll.is_file(),
             "larphook.dll is missing at {}: run `cargo build -p larphook-dll` or set LARPHOOK_TEST_DLL",
             dll.display()
         );
-
-        // The DLL maps its root from its own path: <root>\mods\larphook.dll.
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
         std::fs::create_dir_all(root.join("mods/LarpHook/packages")).unwrap();
         std::fs::create_dir_all(root.join("mods/LarpHook/data")).unwrap();
         std::fs::create_dir_all(root.join("mods/LarpHook/logs")).unwrap();
@@ -153,41 +162,186 @@ mod tests {
             "schema_version = 1\n",
         )
         .unwrap();
+        installed
+    }
 
-        let wide: Vec<u16> = installed.as_os_str().encode_wide().chain(Some(0)).collect();
+    fn load_dll(path: &Path) -> *mut c_void {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: `wide` is a live NUL-terminated UTF-16 path.
         let module = unsafe { LoadLibraryW(wide.as_ptr()) };
         assert!(
             !module.is_null(),
             "LoadLibraryW failed for {}",
-            installed.display()
+            path.display()
         );
+        module
+    }
 
-        let log_path = root.join("mods/LarpHook/logs/larphook.log");
-        let wanted = [
-            "[packages] [sample.event-loop] loaded",
-            "event loop ready in",
-            "loop tick 1",
-        ];
+    fn wait_for_file(path: &Path, wanted: &[&str]) -> String {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-            if wanted.iter().all(|needle| log.contains(needle)) {
-                assert!(log.contains("LarpHook"), "{log}");
-                assert!(log.contains("no compatibility.toml"), "{log}");
-                break;
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            if wanted.iter().all(|needle| text.contains(needle)) {
+                return text;
             }
             if Instant::now() >= deadline {
                 panic!(
-                    "the DLL did not start and load the package within 20 s. Log from {}:\n{log}",
-                    log_path.display()
+                    "the file {} did not contain all wanted lines within 20 s. Content:\n{text}",
+                    path.display()
                 );
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    struct CwdGuard {
+        previous: PathBuf,
+    }
+
+    impl CwdGuard {
+        fn change_to(folder: &Path) -> Self {
+            let previous = std::env::current_dir().expect("current directory");
+            std::fs::create_dir_all(folder).unwrap();
+            std::env::set_current_dir(folder).expect("set temporary working directory");
+            Self { previous }
+        }
+    }
+
+    impl Drop for CwdGuard {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.previous);
+        }
+    }
+
+    /// Load the real DLL with `LoadLibraryW`, as LarpCity's `mods\\` loader
+    /// does. `DllMain` must start the runtime, discover the package in the
+    /// normal `mods\\LarpHook\\packages` folder, load it, deliver
+    /// `framework.ready` and tick its timer, with no callbacks from the host.
+    #[test]
+    fn the_dll_starts_the_runtime_and_loads_a_package_when_loaded() {
+        let _lock = serial();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Larp");
+        let installed = prepare_root(&root);
+        let _module = load_dll(&installed);
+
+        let log_path = root.join("mods/LarpHook/logs/larphook.log");
+        let log = wait_for_file(
+            &log_path,
+            &[
+                "[packages] [sample.event-loop] loaded",
+                "event loop ready in",
+                "loop tick 1",
+            ],
+        );
+        assert!(log.contains("LarpHook"), "{log}");
+        assert!(log.contains("no compatibility.toml"), "{log}");
         // The DLL stays mapped and its runtime thread keeps running until the
         // process exits, as in the game. Keep the folder so the mapped DLL can
         // be deleted by the OS later instead of failing on drop.
+        let _ = temp.keep();
+    }
+
+    /// The game can start from a launcher with a different working directory,
+    /// and both folders can have spaces in their names. The log must appear
+    /// beside the DLL, not in the working directory.
+    #[test]
+    fn the_dll_finds_its_own_folder_when_the_working_directory_is_elsewhere() {
+        let _lock = serial();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Larp Game Folder");
+        let installed = prepare_root(&root);
+        let workdir = temp.path().join("Some Other Working Folder");
+        {
+            let _cwd = CwdGuard::change_to(&workdir);
+            let _module = load_dll(&installed);
+            let log_path = root.join("mods/LarpHook/logs/larphook.log");
+            let log = wait_for_file(
+                &log_path,
+                &[
+                    "[packages] [sample.event-loop] loaded",
+                    "event loop ready in",
+                    "loop tick 1",
+                ],
+            );
+            assert!(log.contains("LarpHook"), "{log}");
+            assert!(
+                !workdir.join("mods/LarpHook/logs/larphook.log").exists(),
+                "the log must not be written in the working directory"
+            );
+            assert_eq!(
+                std::fs::read_dir(&workdir).unwrap().count(),
+                0,
+                "the DLL must not write in the working directory"
+            );
+        }
+        let _ = temp.keep();
+    }
+
+    /// LarpCity can load both `Larp\\mods\\larphook.dll` and
+    /// `Larp\\bin\\mods\\larphook.dll`. Both copies map to the same LarpHook
+    /// folder, and the runtime must start only once.
+    #[test]
+    fn two_copies_of_the_dll_start_the_runtime_only_once() {
+        let _lock = serial();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Larp Two Copies");
+        let mods_dll = prepare_root(&root);
+        std::fs::create_dir_all(root.join("bin/mods")).unwrap();
+        let bin_dll = root.join("bin/mods/larphook.dll");
+        std::fs::copy(&mods_dll, &bin_dll).unwrap();
+
+        let _first = load_dll(&mods_dll);
+        let _second = load_dll(&bin_dll);
+
+        let log_path = root.join("mods/LarpHook/logs/larphook.log");
+        let log = wait_for_file(
+            &log_path,
+            &["[packages] [sample.event-loop] loaded", "loop tick 1"],
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        let log = std::fs::read_to_string(&log_path).unwrap_or(log);
+        assert_eq!(
+            log.matches("[packages] [sample.event-loop] loaded").count(),
+            1,
+            "the package was loaded more than once:\n{log}"
+        );
+        assert_eq!(
+            log.matches(" starting in ").count(),
+            1,
+            "the runtime started more than once:\n{log}"
+        );
+        assert!(
+            !root.join("bin/mods/LarpHook").exists(),
+            "the DLL in bin\\mods must use Larp\\mods\\LarpHook"
+        );
+        let _ = temp.keep();
+    }
+
+    /// A blocked log and cache folder must not stop the DLL from loading or
+    /// stop packages from loading. No file may appear outside the mods folder.
+    #[test]
+    fn the_dll_still_loads_when_logs_cannot_be_written() {
+        let _lock = serial();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Larp Read Only");
+        let installed = prepare_root(&root);
+        let lh = root.join("mods/LarpHook");
+        std::fs::remove_dir_all(lh.join("logs")).unwrap();
+        std::fs::write(lh.join("logs"), b"not a folder").unwrap();
+        std::fs::remove_dir_all(lh.join("cache")).unwrap();
+        std::fs::write(lh.join("cache"), b"not a folder").unwrap();
+
+        let _module = load_dll(&installed);
+        let session_path = lh.join("data/session.json");
+        let session = wait_for_file(
+            &session_path,
+            &["sample.event-loop", "\"stage\": \"running\""],
+        );
+        assert!(session.contains("loaded_mods"), "{session}");
+        assert!(!lh.join("logs/larphook.log").exists());
+        assert!(!root.join("LarpHook").exists());
+        assert!(!root.join("bin/mods").exists());
         let _ = temp.keep();
     }
 }

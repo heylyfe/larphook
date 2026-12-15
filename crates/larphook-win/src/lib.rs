@@ -11,16 +11,16 @@ use std::path::{Path, PathBuf};
 
 use std::os::windows::ffi::OsStrExt;
 
-const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x2;
-const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x4;
+const ERROR_ALREADY_EXISTS: u32 = 183;
 
 unsafe extern "system" {
     fn DisableThreadLibraryCalls(module: *mut c_void) -> i32;
-    fn GetModuleHandleExW(flags: u32, address: *const c_void, module: *mut *mut c_void) -> i32;
     fn GetModuleFileNameW(module: *mut c_void, buffer: *mut u16, size: u32) -> u32;
     fn LoadLibraryW(path: *const u16) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     fn GetLastError() -> u32;
+    fn CreateMutexW(attributes: *mut c_void, initial_owner: i32, name: *const u16) -> *mut c_void;
+    fn CloseHandle(handle: *mut c_void) -> i32;
 }
 
 type InitFn = unsafe extern "system" fn(*const larphook_core::abi::LarpHookApiV1) -> u32;
@@ -101,27 +101,28 @@ pub unsafe fn disable_thread_library_calls(module: *mut c_void) {
     unsafe { DisableThreadLibraryCalls(module) };
 }
 
-/// Full path of the DLL that contains `address`.
+/// Full path of the DLL for the module handle Windows gave to `DllMain`.
+///
+/// The path comes from the module itself, never from the current directory or
+/// `argv[0]`. A path with spaces is kept as it is.
 ///
 /// # Safety
-/// `address` must point at code or data inside this process.
-pub unsafe fn module_path_of(address: *const c_void) -> Option<PathBuf> {
-    let flags =
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-    let mut module: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `address` is in this module; `module` receives its handle.
-    if unsafe { GetModuleHandleExW(flags, address, &mut module) } == 0 {
+/// `module` must be this DLL's live handle, or null.
+pub unsafe fn module_path(module: *mut c_void) -> Option<PathBuf> {
+    if module.is_null() {
         return None;
     }
+    // SAFETY: the caller passes a live module handle.
     unsafe { module_file(module) }
 }
 
-/// The path of `module`; null means the process's own executable.
+/// The path of `module`.
 ///
 /// # Safety
-/// `module` must be a live module handle or null.
+/// `module` must be a live module handle.
 unsafe fn module_file(module: *mut c_void) -> Option<PathBuf> {
-    let mut buffer = vec![0u16; 1024];
+    // 32,768 UTF-16 units covers the Windows long-path limit.
+    let mut buffer = vec![0u16; 32768];
     // SAFETY: the buffer is valid for `buffer.len()` UTF-16 units.
     let len =
         unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
@@ -129,6 +130,50 @@ unsafe fn module_file(module: *mut c_void) -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])))
+}
+
+/// Claim the one runtime slot for `root` in this process.
+///
+/// A second copy of the DLL under the same Larp folder returns false and must
+/// not start another runtime. The mutex handle stays open until the process
+/// exits; Windows closes it then. If Windows cannot make the mutex, startup
+/// continues rather than blocking the game.
+pub fn claim_runtime_once(root: &Path) -> bool {
+    let name = format!(
+        "Local\\LarpHookRuntime-{}-{:016x}",
+        std::process::id(),
+        path_hash(root)
+    );
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `wide` is a live NUL-terminated UTF-16 string; null attributes
+    // and a null security pointer are valid for CreateMutexW.
+    let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, wide.as_ptr()) };
+    if handle.is_null() {
+        return true;
+    }
+    // SAFETY: reads the thread's last error after CreateMutexW.
+    let already = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    if already {
+        // SAFETY: `handle` is a valid handle from CreateMutexW.
+        unsafe { CloseHandle(handle) };
+        return false;
+    }
+    // Keep the handle open for the life of the process on purpose.
+    true
+}
+
+/// Path text is folded to lower case because Windows paths ignore case.
+fn path_hash(root: &Path) -> u64 {
+    let text = std::fs::canonicalize(root)
+        .unwrap_or_else(|_| root.to_path_buf())
+        .to_string_lossy()
+        .to_lowercase();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 // ---- Version resource

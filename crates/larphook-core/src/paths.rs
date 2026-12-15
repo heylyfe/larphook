@@ -106,7 +106,11 @@ impl Layout {
     }
 
     /// Create the framework folders. Never touches the game's own files.
+    ///
+    /// Tries every folder even when one fails, so a blocked log folder does
+    /// not stop the data folder from being prepared. Returns the first error.
     pub fn ensure_dirs(&self) -> LarpResult<()> {
+        let mut first_error = None;
         for dir in [
             self.larphook_dir(),
             self.packages_dir(),
@@ -114,10 +118,17 @@ impl Layout {
             self.logs_dir(),
             self.cache_dir(),
         ] {
-            std::fs::create_dir_all(&dir)
-                .map_err(LarpError::io(format!("could not create {}", dir.display())))?;
+            if let Err(error) = std::fs::create_dir_all(&dir)
+                && first_error.is_none()
+            {
+                first_error =
+                    Some(LarpError::io(format!("could not create {}", dir.display()))(error));
+            }
         }
-        Ok(())
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 

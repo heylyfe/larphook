@@ -221,7 +221,7 @@ impl Runtime {
         loader: Box<dyn NativePluginLoader>,
         backends: ScriptBackends,
     ) -> LarpResult<Startup> {
-        layout.ensure_dirs()?;
+        let directory_warning = layout.ensure_dirs().err();
         let (config, warnings) = Config::load(&layout.config_path());
         let logger = Arc::new(Logger::new(
             config.logging.level,
@@ -237,6 +237,18 @@ impl Runtime {
             None,
             &format!("LarpHook {VERSION} starting in {}", layout.root().display()),
         );
+        if let Some(error) = directory_warning {
+            logger.log(
+                LogLevel::Warn,
+                "core",
+                None,
+                Some(ErrorCode::Io),
+                &format!(
+                    "some LarpHook folders cannot be written: {}. The runtime keeps running without them.",
+                    error.message
+                ),
+            );
+        }
         for warning in &warnings {
             logger.log(LogLevel::Warn, "config", None, None, warning);
         }
@@ -274,11 +286,23 @@ impl Runtime {
             apply_exe_hash(&layout, manifest, &logger)?;
         }
 
-        let (mut session, previous) = SessionTracker::begin(
+        let (mut session, previous, session_warning) = SessionTracker::begin_best_effort(
             layout.session_path(),
             VERSION,
             &format!("{}:{}", build.release, build.short_hash()),
-        )?;
+        );
+        if let Some(error) = session_warning {
+            logger.log(
+                LogLevel::Warn,
+                "core",
+                None,
+                Some(error.code),
+                &format!(
+                    "the session file cannot be written: {}. The runtime keeps running without it.",
+                    error.message
+                ),
+            );
+        }
         if let Some(previous) = &previous {
             logger.log(
                 LogLevel::Warn,
@@ -290,7 +314,7 @@ impl Runtime {
                     previous.stage, previous.last_package
                 ),
             );
-            session.startup_error("previous session ended without a clean shutdown")?;
+            let _ = session.startup_error("previous session ended without a clean shutdown");
         }
 
         let mut capabilities = host.capabilities();
@@ -422,7 +446,9 @@ impl Runtime {
             store
         };
 
-        session.stage("packages")?;
+        if let Err(error) = session.stage("packages") {
+            log_session_warning(&logger, &error);
+        }
         let safe_mode = config.framework.safe_mode || options.safe_mode;
         if safe_mode {
             logger.log(
@@ -449,7 +475,9 @@ impl Runtime {
             );
         }
 
-        session.stage("running")?;
+        if let Err(error) = session.stage("running") {
+            log_session_warning(&logger, &error);
+        }
         logger.log(
             LogLevel::Info,
             "core",
@@ -993,12 +1021,31 @@ fn load_compatibility(
     Ok(Some(manifest))
 }
 
+fn log_session_warning(logger: &Logger, error: &LarpError) {
+    logger.log(
+        LogLevel::Warn,
+        "core",
+        None,
+        Some(error.code),
+        &format!(
+            "the session file cannot be updated: {}. The runtime keeps running without it.",
+            error.message
+        ),
+    );
+}
+
 /// Start the runtime from the DLL path. Called on a thread that is not the
-/// game thread; blocking here is fine and expected.
+/// game thread; blocking here is fine and expected. The layout comes from the
+/// DLL path, so the working directory never matters. A second copy of the DLL
+/// under the same Larp folder returns early and starts nothing.
 pub fn start_from_dll(dll: &Path) {
     let Ok(layout) = Layout::from_dll(dll) else {
         return;
     };
+    #[cfg(windows)]
+    if !larphook_win::claim_runtime_once(layout.root()) {
+        return;
+    }
     let build = host_build_info(&layout, &host_build(&layout));
     let host = Arc::new(DetachedHost::new(build));
     match Runtime::start(layout.clone(), host, StartOptions::default()) {

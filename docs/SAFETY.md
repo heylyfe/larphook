@@ -16,7 +16,7 @@ says what the block is for.
 - The lint name `unsafe_op_in_unsafe_fn` is not a token occurrence and is not
   counted.
 
-Total unsafe occurrences: 58
+Total unsafe occurrences: 60
 
 ## Where they are
 
@@ -40,12 +40,12 @@ Total unsafe occurrences: 58
 
 | Line | Purpose |
 |---|---|
-| 26 | `#[unsafe(no_mangle)]` keeps the exported `DllMain` name that Windows calls. |
-| 35 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
-| 59 | Calls `module_path_of` with the address of `DllMain` to find the DLL path. |
-| 83 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
-| 95 | Test-only `unsafe extern "system"` block that imports `LoadLibraryW` for the in-process DLL startup test. |
-| 164 | Test-only call to `LoadLibraryW` with a live NUL-terminated path to the built DLL. |
+| 28 | `#[unsafe(no_mangle)]` keeps the exported `DllMain` name that Windows calls. |
+| 37 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
+| 66 | Calls `module_path` with the module handle Windows gave to `DllMain` to find the DLL path. |
+| 89 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
+| 102 | Test-only `unsafe extern "system"` block that imports `LoadLibraryW` for the in-process DLL tests. |
+| 171 | Test-only call to `LoadLibraryW` with a live NUL-terminated path to the built DLL. |
 
 ### `crates/larphook-host/src/native.rs` (6)
 
@@ -76,11 +76,11 @@ Test-only plugin callbacks: `log` (210), `CStr::from_ptr` inside it (215),
 `capability` (221) and `version` (225). They exist so the native loading path
 can be tested without a real mod DLL.
 
-### `crates/larphook-win/src/lib.rs` (25)
+### `crates/larphook-win/src/lib.rs` (27)
 
 | Line | Purpose |
 |---|---|
-| 17 | `unsafe extern "system"` block that imports the Win32 load functions. |
+| 16 | `unsafe extern "system"` block that imports the Win32 load functions. |
 | 26 | `InitFn`: plugin init takes a pointer to the API table. |
 | 27 | `ShutdownFn`: plugin shutdown function type. |
 | 41 | `unsafe impl Send for WinPlugin`: the handle is used from the loading thread only; the promise is written beside it. |
@@ -94,17 +94,19 @@ can be tested without a real mod DLL.
 | 90 | `transmute` turns the shutdown symbol into `ShutdownFn`. |
 | 99 | `disable_thread_library_calls`: its body calls Win32. |
 | 101 | `DisableThreadLibraryCalls(module)`. |
-| 108 | `module_path_of`: its body calls Win32. |
-| 113 | `GetModuleHandleExW` finds the module from an address. |
+| 111 | `module_path`: its body calls Win32 with the handle from `DllMain`. |
 | 116 | `module_file(module)` reads that module's path. |
 | 123 | `module_file`: its body calls Win32. |
-| 127 | `GetModuleFileNameW` writes the path into a stack buffer. |
-| 137 | Second `unsafe extern "system"` block for the version APIs. |
-| 163 | `GetFileVersionInfoSizeW` asks for the version block size. |
-| 169 | `GetFileVersionInfoW` fills the version block. |
-| 196 | Block that calls `VerQueryValueW` for the language and code page. |
-| 213 | `VerQueryValueW` reads one value from the block. |
-| 221 | `slice::from_raw_parts` reads the UTF-16 string that Win32 returned. |
+| 128 | `GetModuleFileNameW` writes the path into a buffer large enough for a long path. |
+| 150 | `CreateMutexW` claims the one runtime slot for this Larp folder in this process. |
+| 155 | `GetLastError` checks whether the named mutex already existed. |
+| 158 | `CloseHandle` closes a duplicate mutex handle; the first handle stays open until the process exits. |
+| 182 | Second `unsafe extern "system"` block for the version APIs. |
+| 208 | `GetFileVersionInfoSizeW` asks for the version block size. |
+| 214 | `GetFileVersionInfoW` fills the version block. |
+| 241 | Block that calls `VerQueryValueW` for the language and code page. |
+| 258 | `VerQueryValueW` reads one value from the block. |
+| 266 | `slice::from_raw_parts` reads the UTF-16 string that Win32 returned. |
 
 ## What was removed
 
@@ -112,6 +114,19 @@ Nothing. Every listed occurrence either crosses the Win32 or C ABI, calls a
 host or mod function pointer, or reads a raw pointer that Win32 owns. Removing
 one would mean changing the ABI or copying data differently, not deleting work.
 The audit found no block that was unnecessary or that could become safe.
+
+## What the DLL writes at startup
+
+The DLL finds its own path from the module handle Windows gives to `DllMain`.
+It never uses the current working directory or `argv[0]`. All files it writes
+are under the LarpHook folder in the mods folder, for example
+`Larp\mods\LarpHook\logs\larphook.log`, `data\session.json` and the package
+storage files. A DLL in `Larp\bin\mods` maps back to `Larp\mods\LarpHook`.
+
+If a folder or the log file cannot be written, startup continues without it.
+There is no fallback to the working directory or the system temp folder, so
+the DLL never writes outside the mods folder. `DllMain` always returns TRUE.
+A second copy of the DLL under the same Larp folder starts no second runtime.
 
 ## What `install` and `uninstall` may write
 

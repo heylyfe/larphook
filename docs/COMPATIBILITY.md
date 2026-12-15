@@ -9,7 +9,7 @@ Target: LarpCity `v1.3.1` (tag `v1.3.1`, commit
 
 | Feature | Status | Evidence |
 |---|---|---|
-| Load through `mods\` loader | Implemented; Windows CI proves `LoadLibraryW` startup, package load, log and timer for the built DLL in a normal Windows process. **Actual game run not done here** | `the_dll_starts_the_runtime_and_loads_a_package_when_loaded` on `windows-latest`; upstream `mods.rs` calls only `LoadLibraryW` |
+| Load through `mods\` loader | Implemented; Windows CI proves `LoadLibraryW` startup, package load, log and timer for the built DLL in a normal Windows process. It also checks another working directory with a space, a blocked log folder, and a second copy in `Larp\bin\mods`. **Actual game run not done here** | `the_dll_starts_the_runtime_and_loads_a_package_when_loaded`, `the_dll_finds_its_own_folder_when_the_working_directory_is_elsewhere`, `the_dll_still_loads_when_logs_cannot_be_written` and `two_copies_of_the_dll_start_the_runtime_only_once` on `windows-latest`; upstream `mods.rs` calls only `LoadLibraryW` |
 | Config, migration, quarantine | Implemented and automatically tested | Unit tests |
 | Package signing and trust | Implemented and automatically tested | Ed25519 block, trust store and `off`/`warn`/`require` policy tests |
 | Executable hash pinning | Implemented and automatically tested | Streamed SHA-256 of `bin/larp.exe`, `exe_hash` `off`/`warn`/`require`, `verify-executable` command |
@@ -44,8 +44,8 @@ here because this repository never launches LarpCity and has no game copy.
 | # | Scenario | Result |
 |---|---|---|
 | 1 | Unmodified LarpCity | Not run here |
-| 2 | LarpCity + larphook.dll alone | Windows CI: DLL starts the runtime, writes the log, stops cleanly only on process exit (DLL_PROCESS_DETACH sets the flag) |
-| 3 | larphook.dll + one Lua mod | Windows CI: package in `mods\LarpHook\packages` loads, `framework.ready` fires, timer ticks |
+| 2 | LarpCity + larphook.dll alone | Windows CI: DLL starts the runtime, writes the log beside the DLL even from another working directory, stops cleanly only on process exit (DLL_PROCESS_DETACH sets the flag) |
+| 3 | larphook.dll + one Lua mod | Windows CI: package in `mods\LarpHook\packages` loads, `framework.ready` fires, timer ticks; a blocked log or cache folder still lets the DLL and package load |
 | 4 | LarpHook + many Lua mods | Automated tests outside the game |
 | 5 | LarpHook beside ViceHook | Upstream source read; not run here |
 | 6 | LarpHook beside an existing trainer | Not run here |
@@ -76,6 +76,8 @@ game integration.
 Windows x64, GitHub Actions `windows-latest` (Windows PowerShell 5.1, no bash):
 `build.ps1`, `package.ps1`, `e2e.ps1` (install helper, `doctor`, `install`,
 `ls`, `run`, `mock`), the native SDK example build, and the in-process
-`LoadLibraryW` test of the built `larphook.dll`. **Not tested here:** launching
-LarpCity with the DLL, an in-game session, shutdown during game exit, overlay
-and all game-state APIs (unavailable by upstream design).
+`LoadLibraryW` tests of the built `larphook.dll`: normal load, another working
+directory with a space, blocked log and cache folders, and two copies in
+`Larp\mods` and `Larp\bin\mods`. **Not tested here:** launching LarpCity with
+the DLL, an in-game session, shutdown during game exit, overlay and all
+game-state APIs (unavailable by upstream design).

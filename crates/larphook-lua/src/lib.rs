@@ -1756,10 +1756,9 @@ impl ScriptHost {
         limits: LuaLimits,
     ) -> LarpResult<ModScript> {
         let data_dir = self.data_root.join(id);
-        std::fs::create_dir_all(&data_dir).map_err(LarpError::io(format!(
-            "could not create {}",
-            data_dir.display()
-        )))?;
+        // A read-only install must still load the mod. Storage writes fail
+        // later with a clear Lua error, but loading does not depend on writes.
+        let _ = std::fs::create_dir_all(&data_dir);
         let config = read_package_config(package_root).unwrap_or_else(|| json!({}));
         let mut script = ModScript::new(
             id,

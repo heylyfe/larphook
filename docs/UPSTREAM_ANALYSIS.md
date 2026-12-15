@@ -50,7 +50,11 @@ reports every game capability as unavailable.
 
 1. **Startup is real.** `larphook.dll` is loaded by LarpCity with
    `LoadLibraryW`; `DllMain` starts the runtime on its own thread and the
-   runtime uses `Larp\mods\LarpHook` derived from the DLL path.
+   runtime uses `Larp\mods\LarpHook` derived from the module handle Windows
+   gives to `DllMain`, never from the working directory. A DLL in
+   `Larp\bin\mods` maps to the same folder, and a second copy starts no second
+   runtime. If a folder or the log cannot be written, the DLL still loads and
+   writes nothing outside the mods folder.
 2. **Game state is not reachable.** No frame tick, draw, audio, prompt, world
    epoch, player pointer or input queue is published. Any adapter that used
    guessed offsets would violate the project rules, so none exists.

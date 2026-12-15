@@ -13,7 +13,10 @@ features are marked "not available" in the docs and refused by the API.
 
 The Windows CI job loads the built `larphook.dll` with `LoadLibraryW` in a
 normal Windows process and proves startup, package discovery, a Lua mod load,
-`framework.ready`, timer ticks and the log file. **Not yet run inside the real
+`framework.ready`, timer ticks and the log file. It also loads the DLL from a
+process with a different working directory that has a space in its path, checks
+that two copies start the runtime only once, and checks that a blocked log
+folder still lets the DLL and its packages load. **Not yet run inside the real
 game from this repository**: this project has no game copy and never launches
 the game. Read [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) before you
 believe any claim about the game.
@@ -29,7 +32,7 @@ tests.
 
 | Area | State |
 |---|---|
-| Loading `larphook.dll` through `Larp\mods` | Implemented. LarpCity v1.3.1 loads `.dll`/`.asi` from `Larp\mods`, `Larp\bin\mods` and `%LOCALAPPDATA%\larp\mods` with `LoadLibraryW`; no export is needed, only `DllMain`. Windows CI loads the built DLL with `LoadLibraryW` and checks runtime startup and package loading. In-game run not done here |
+| Loading `larphook.dll` through `Larp\mods` | Implemented. LarpCity v1.3.1 loads `.dll`/`.asi` from `Larp\mods`, `Larp\bin\mods` and `%LOCALAPPDATA%\larp\mods` with `LoadLibraryW`; no export is needed, only `DllMain`. The DLL finds its own folder from the module handle Windows gives to `DllMain`, so the log and packages work from any working directory and with spaces in the path. A read-only folder still loads the DLL and its packages, and a second copy starts no second runtime. Windows CI checks all of this with `LoadLibraryW`. In-game run not done here |
 | Config, logging with rotation, session recovery | Implemented, unit tested |
 | Event bus (order, isolation, bounded queue, re-entrancy) | Implemented, unit tested |
 | Scheduler (timers, budget, cancellation, coalescing) | Implemented, unit tested |
@@ -104,9 +107,20 @@ Copy a mod folder into `Larp\mods\LarpHook\packages\` (for example
 Start LarpCity through its normal `run --execute` launcher. The log is
 `Larp\mods\LarpHook\logs\larphook.log`.
 
+`larphook.dll` finds its own folder from the module handle Windows passes to
+`DllMain`. It never uses the current working directory or `argv[0]`. This
+means the log and `Larp\mods\LarpHook\packages` work when the game starts from
+a launcher in another folder, or when the install path holds spaces.
+
+If the log file or a LarpHook folder cannot be written, the DLL still loads
+and `DllMain` still returns `TRUE`. Packages that can be read still load. The
+DLL does not fall back to the working directory or the temp folder, so it
+never writes outside the mods folder.
+
 A DLL placed in `Larp\bin\mods` maps back to the same `Larp\mods\LarpHook`
-folder. A DLL in `%LOCALAPPDATA%\larp\mods` uses
-`%LOCALAPPDATA%\larp\mods\LarpHook`; pass `--root "$env:LOCALAPPDATA\larp"` to
+folder. If both `Larp\mods\larphook.dll` and `Larp\bin\mods\larphook.dll` are
+loaded, the runtime starts only once. A DLL in `%LOCALAPPDATA%\larp\mods` uses
+`%LOCALAPPDATA%\larp\mods\LarpHook`; pass `--root "$env:LOCALAPPDATA%\larp"` to
 the CLI for that copy. Never copy while the game is running, and never edit
 game files.
 
