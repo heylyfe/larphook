@@ -2,7 +2,7 @@
 //!
 //! Deployment:
 //! ```text
-//! Larp/mods/LarpHook.dll
+//! Larp/mods/larphook.dll          (also loaded from Larp/bin/mods by the game)
 //! Larp/mods/LarpHook/config.toml
 //! Larp/mods/LarpHook/trusted-keys.toml
 //! Larp/mods/LarpHook/packages/
@@ -30,14 +30,28 @@ impl Layout {
         Self { root: root.into() }
     }
 
-    /// Derive the layout from the DLL path (`Larp/mods/LarpHook.dll`).
+    /// Derive the layout from the DLL path (`Larp/mods/larphook.dll`).
+    ///
+    /// LarpCity also loads DLLs from `<root>/bin/mods`. A DLL found there
+    /// maps back to `<root>` so it uses the same `mods/LarpHook` folder as
+    /// the CLI and an install in `Larp/mods`.
     pub fn from_dll(dll: &Path) -> LarpResult<Self> {
         let mods = dll
             .parent()
             .ok_or_else(|| LarpError::invalid("DLL path has no folder"))?;
-        let root = mods
+        let mut root = mods
             .parent()
             .ok_or_else(|| LarpError::invalid("mods folder has no parent"))?;
+        if mods
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("mods"))
+            && root
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+            && let Some(parent) = root.parent()
+        {
+            root = parent;
+        }
         Ok(Self::new(root))
     }
 
@@ -204,7 +218,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn layout_is_relative_to_the_larp_folder() {
-        let layout = Layout::from_dll(Path::new("/opt/Larp/mods/LarpHook.dll")).unwrap();
+        let layout = Layout::from_dll(Path::new("/opt/Larp/mods/larphook.dll")).unwrap();
         assert_eq!(
             layout.config_path(),
             Path::new("/opt/Larp/mods/LarpHook/config.toml")
@@ -230,7 +244,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn layout_is_relative_to_the_larp_folder() {
-        let layout = Layout::from_dll(Path::new(r"C:\Larp\mods\LarpHook.dll")).unwrap();
+        let layout = Layout::from_dll(Path::new(r"C:\Larp\mods\larphook.dll")).unwrap();
         assert_eq!(
             layout.config_path(),
             Path::new(r"C:\Larp\mods\LarpHook\config.toml")
@@ -244,6 +258,16 @@ mod tests {
             Path::new(r"C:\Larp\mods\LarpHook\packages")
         );
         assert_eq!(layout.executable_path(), Path::new(r"C:\Larp\bin\larp.exe"));
+    }
+
+    #[test]
+    fn a_dll_in_bin_mods_uses_the_larp_folder_layout() {
+        let layout = Layout::from_dll(Path::new("Larp/bin/mods/larphook.dll")).unwrap();
+        assert_eq!(layout.root(), Path::new("Larp"));
+        assert_eq!(
+            layout.packages_dir(),
+            Path::new("Larp/mods/LarpHook/packages")
+        );
     }
 
     #[test]
