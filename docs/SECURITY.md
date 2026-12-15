@@ -1,83 +1,120 @@
-# Security and trust model
+# Security
 
-Status: read this before running a mod you did not write.
+## Trust model
 
-## Short version
+- **Lua mods are untrusted and limited.** Separate state, no file or process
+  access, no network, memory and instruction limits, timer and subscription caps.
+  Isolation is a safety measure, not a proof: a script can still spend its full
+  budget every tick.
+- **Native plugins are trusted.** They run inside the game process with its
+  privileges. LarpHook cannot sandbox them. The ABI only controls the interface,
+  not the code.
+- **The game and its files are never modified.** No proxy DLL, no executable
+  replacement, no asset edits, no memory writes.
 
-- **Native mods are fully trusted.** A DLL in `Larp\mods\` or a native package
-  runs with all the rights of the game process. Nothing in LarpHook can
-  sandbox it.
-- **Lua mods are limited, not sandboxed against a hostile host.** The Lua
-  runtime restricts which standard libraries and globals a script sees, and
-  enforces time, instruction and memory limits. That stops an accidental or
-  careless script from escaping its own folder or hanging the game. It is not
-  a security boundary against a determined attacker.
-- **No mod can read or change game state today.** LarpCity gives mods no
-  callbacks, and the DLL path builds a `DetachedHost` that refuses every game
-  operation.
-- **The loader never changes a game file.** It writes only inside
-  `Larp\mods\LarpHook\`.
-- **No network access is provided.** `network = true` in a mod manifest is
-  refused. A native mod can still use the network directly; LarpHook cannot
-  stop it.
+## Limits for files a stranger wrote
 
-## What a package may contain
+Every input below is checked before it is parsed or written. A refusal is one
+sentence with a stable error code, and a refused archive leaves no file in
+`packages/`.
 
-- `mod.toml`: the package manifest. Size-capped, one level of validation, no
-  NUL bytes, no control characters in the fields that end up in logs or UI.
-- Lua entry and assets: read-only files inside the package folder. Paths are
-  joined lexically and refused when they are absolute, contain `..`, contain a
-  backslash, contain `:`, or contain a NUL byte (`crates/larphook-core/src/paths.rs`).
-- Native entry (`.dll` or `.asi`): loaded only when
-  `security.allow_native_packages = true` in `config.toml`. Off by default.
-- `signature.toml`: optional. When present it must cover every file with a
-  path and SHA-256.
+| Input | Checked limit |
+|---|---|
+| `.larpmod` entries | 4,096 entries |
+| one unpacked file | 64 MiB |
+| one unpacked archive | 256 MiB |
+| one entry path | 512 bytes total, 255 bytes per part |
+| `mod.toml` | 32 KiB |
+| bracket nesting in any TOML | 32 |
+| `signature.toml` | 1 MiB, 4,096 signed files |
+| `trusted-keys.toml` | 1 MiB, 256 keys |
+| `compatibility.toml` | 64 KiB, 64 capability flags |
+| `config.toml` | 64 KiB |
+| one asset through `Larp.Assets.read` | 64 MiB, name 512 bytes |
+| `mod.toml` fields | name 80, description 1000, author 200, entry 260, version range 200, 64 dependencies per table |
+| signature or trust-store hex | key 32 bytes, signature 64 bytes |
+| `build` fields in `compatibility.toml` | 200 bytes each |
 
-Nothing else is read. A package cannot contain a symlink that is followed, and
-archives that create symlinks are refused.
+A TOML file that is too large, holds a NUL byte or nests brackets past the
+limit is refused before the parser touches it. A signature path must stay
+inside the package.
 
-## Signature policy
+## What the framework refuses
 
-`compatibility.toml` sets `signature`:
+- Path traversal, absolute paths, drive letters, backslashes and NUL bytes in
+  package entries, entries and storage keys.
+- Symbolic-link entries in `.larpmod` archives, and symbolic-link assets.
+- Duplicate entry names, including names that differ only by case, a name used
+  as both a file and a folder, and one entry inside another file.
+- Names that end a part with a dot or a space, and names Windows reserves
+  (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`).
+- Archives above 4,096 files, 64 MiB per file or 256 MiB total.
+- A `mod.toml`, `signature.toml` or trust store over its limit, a deeply nested
+  table, a signature blob of the wrong length, and a signature that lists one
+  file twice.
+- Native packages in `packages/` unless `security.allow_native_packages = true`.
+  Such code is not sandboxed: loading it runs code in the game process.
+- Network permission unless the user enables it, and there is no network API.
+- A package that is unsigned, signed by an unknown key or changed when
+  `compatibility.toml` sets `signature = "require"`.
+- Auto-execution of downloaded packages: installation is an explicit command.
+- Administrator rights, antivirus changes, authentication or licensing bypass.
 
-- `off`: signatures are ignored.
-- `warn`: the default. An unsigned, unknown-key or changed package still loads,
-  and the loader logs one warning line naming the mod.
-- `require`: the package refuses to load unless its signature matches a key in
-  `trusted-keys.toml`.
+## Package signing: what it proves and what it does not
 
-`trusted-keys.toml` holds the public keys the user added with
-`larphook-cli trust add` (or `larphook-cli mods trust`). A private key never
-belongs in a package; `larphook-cli mods keygen` writes it where the user asks,
-and `mods sign` reads it from the user's machine.
+A `.larpmod` can carry an ed25519 signature. The block covers the path and
+SHA-256 hash of every shipped file, so a changed file, an added file or a
+missing file breaks it.
+
+- A signature proves **which key signed a package** and that the signed files
+  did not change after signing.
+- A signature does **not** prove the code is safe. A trusted key can sign
+  hostile code. Read the Lua and check the permissions before you trust a key.
+- The framework does not decide who to trust. You add a public key to
+  `trusted-keys.toml` with `larphook-cli mods trust <public-key-file>`.
+- `signature.toml` itself and the user's `config.toml` are not covered. The
+  config file belongs to the player, so an edit does not break a signature.
+- The private key is never logged and never read by the loader. Keep it out of
+  every package and out of version control.
+
+The policy in `compatibility.toml` decides what happens at load: `off` does not
+check, `warn` loads the package and writes one log line, `require` refuses it
+with a clear error and no panic.
 
 ## Executable hash pinning
 
-`compatibility.toml` sets `exe_hash`:
+`compatibility.toml` can pin the SHA-256 of the game executable. The loader
+hashes `<Larp>\bin\larp.exe` in 64 KiB chunks, so a large executable is never
+read into memory whole, and compares the result with `[build]
+executable_sha256`. `exe_hash` decides what happens:
 
-- `off`: the executable hash is not checked.
-- `warn`: the default. A different or missing hash is logged.
-- `require`: startup refuses to run the framework when the hash differs.
+- `off`: the file is not read and no hash is checked.
+- `warn` (default): a different hash, or a missing file, writes one line to the
+  log and the game starts as before.
+- `require`: a different hash stops startup with `INCOMPATIBLE_BUILD` and a
+  clear message. A missing file still only warns, because a broken install
+  must never be refused for an absent file.
 
-`[build] executable_sha256` is optional. When empty, the hash is not compared;
-the loader writes a warning in the log. The pin is meant to catch a different
-`larp.exe` under a configuration meant for another build, not to prove that
-LarpCity is safe.
+The pin proves the executable is the one whose hash was written down. It does
+not prove the file is trustworthy: read the hash from your own install with
+`larphook-cli verify-executable --root <Larp folder>`.
 
-## Trust decisions a user makes
+## Native plugin guard
 
-1. Running LarpCity with `mods\larphook.dll` present trusts LarpHook's code.
-2. Setting `security.allow_native_packages = true` trusts every native package
-   in `packages/` and every DLL in `mods\` that LarpCity loads.
-3. Adding a public key with `trust` trusts every package that key signed.
-4. `signature = "require"` only helps when the trusted key list is one the user
-   chose. Do not trust a key because a package includes it.
-4. `exe_hash = "require"` helps only when the pin in `compatibility.toml` came
-   from the user's own `larp.exe`.
+Every native plugin call (`LarpHook_PluginInit` and `LarpHook_PluginShutdown`)
+runs inside a Rust panic guard. A panic is caught, logged once with the plugin
+id, the plugin is marked failed, and a second call is refused with an error
+instead of running it again. The other mods keep running and the loader stays
+up.
 
-## Installer safety
+This is a guard, not a sandbox. An illegal instruction, a stack overflow or a
+hard memory fault inside native code still kills the game process. Nothing can
+recover the process after that. Enable `security.allow_native_packages` only
+for code you trust.
 
-The PowerShell install script (`tools/install.ps1`):
+## Installation safety
+
+`tools/install.ps1`:
 
 1. Refuses to run while `larp` is running.
 2. Requires `bin\larp.exe` in the target folder.
@@ -86,10 +123,22 @@ The PowerShell install script (`tools/install.ps1`):
 5. Does not touch `packages/`, `data/`, `logs/` or other mods.
 6. Records every installed path in `.installed-files.txt`.
 
-Set `LARP_NO_MODS=1` to stop LarpCity from loading any mod, including
-LarpHook.
+`tools/uninstall.ps1` removes only paths from that record, keeps user data
+unless `-PurgeData` is given, and restores backups when present.
+
+## Recovery
+
+- A `LARP_NO_MODS=1` launch bypasses all mods; LarpHook never removes that.
+- `framework.safe_mode = true` loads no packages.
+- Broken config is moved aside, never deleted.
+- An unclean session is reported; no mod is blamed automatically.
+- Repeated Lua errors quarantine the mod.
+
+Native crashes cannot be recovered. Process-level corruption after a native
+fault is not something this framework pretends to survive.
 
 ## Reporting
 
-Open an issue at the repository: https://github.com/heylyfe/larphook/issues
-Do not paste game files, personal data or full memory dumps.
+`larphook-cli export-diagnostics` writes a ZIP with framework logs, the session
+record, config and build summary. Mod data folders, packages, saves and
+credentials are excluded.
