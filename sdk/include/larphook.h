@@ -4,12 +4,12 @@
  *
  * 1. `Larp\mods\<name>.dll`: the upstream loader loads it. LarpHook does not
  *    see it, so it must resolve `LarpHook_GetAPI` from the loaded
- *    `LarpHook.dll` itself:
+ *    `larphook.dll` itself:
  *
- *        HMODULE host = GetModuleHandleW(L"LarpHook.dll");
+ *        HMODULE host = GetModuleHandleW(L"larphook.dll");
  *        LarpHookGetApiFn get = (LarpHookGetApiFn)GetProcAddress(host, "LarpHook_GetAPI");
  *
- *    If LarpHook.dll is not loaded yet (mods load in name order), wait and retry.
+ *    If larphook.dll is not loaded yet (mods load in name order), wait and retry.
  *    `LarpHook_PluginInit` / `LarpHook_PluginShutdown` are not called for these.
  *
  * 2. A native package in `LarpHook\packages\<id>\` with `type = "native"`:

@@ -12,11 +12,11 @@ class Api {
 public:
     enum class Status { Ready, NotFound, Incompatible };
 
-    /// Resolve the host API. Returns NotFound when LarpHook.dll is not yet
+    /// Resolve the host API. Returns NotFound when larphook.dll is not yet
     /// loaded; call again from a short retry loop.
     static Api try_get() {
         Api result;
-        HMODULE host = GetModuleHandleW(L"LarpHook.dll");
+        HMODULE host = GetModuleHandleW(L"larphook.dll");
         if (host == nullptr) {
             result.status_ = Status::NotFound;
             return result;

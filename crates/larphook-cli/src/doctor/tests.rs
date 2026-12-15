@@ -68,7 +68,7 @@ fn good_install(name: &str) -> Install {
     let larphook = root.join("mods/LarpHook");
     fs::create_dir_all(larphook.join("packages/good")).unwrap();
     fs::create_dir_all(larphook.join("logs")).unwrap();
-    fs::write(root.join("mods/LarpHook.dll"), b"fake loader").unwrap();
+    fs::write(root.join("mods/larphook.dll"), b"fake loader").unwrap();
     fs::write(
         larphook.join("compatibility.toml"),
         compatibility(&hash, "require"),
