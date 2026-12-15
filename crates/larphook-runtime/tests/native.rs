@@ -5,10 +5,9 @@
 //! state or on test order. It runs only when `LARPHOOK_TEST_NATIVE_DLL` names a
 //! built native package DLL:
 //!
-//! ```text
-//! LARPHOOK_TEST_NATIVE_DLL=...\\larphook_native_example.dll \
-//!   cargo test -p larphook-runtime --test native \
-//!     the_windows_loader_initialises_a_real_plugin_dll -- --exact
+//! ```powershell
+//! $env:LARPHOOK_TEST_NATIVE_DLL = "C:\path\to\larphook_native_example.dll"
+//! cargo test -p larphook-runtime --test native the_windows_loader_initialises_a_real_plugin_dll -- --exact
 //! ```
 
 use std::path::Path;

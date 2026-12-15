@@ -249,8 +249,8 @@ pub fn render_html(version: &str, site: &Site) -> String {
 <p class=\"size\">Windows x64 &#183; {size}</p>\n\
 <p class=\"sha\">sha256 <code>{sha}</code></p>\n\
 </div>\n\
-<p class=\"note\">The repository is private. GitHub asks for an account that can see it before it serves the zip.</p>\n\
-<p class=\"note\">The zip holds <code>LarpHook.dll</code>, <code>larphook-cli.exe</code>, the docs, three sample mods and <code>README.txt</code>. It is not code signed. Read <a href=\"{release_url}\">the release notes</a> first.</p>\n\
+<p class=\"note\">The zip is attached to the GitHub release above. Read the release notes first.</p>\n\
+<p class=\"note\">The zip holds <code>larphook.dll</code>, <code>larphook-cli.exe</code>, <code>install.ps1</code>, <code>uninstall.ps1</code>, the <code>LarpHook</code> config files, the docs, three sample mods and <code>README.txt</code>. It is not code signed. Read <a href=\"{release_url}\">the release notes</a> first.</p>\n\
 <h2>API</h2>\n\
 <p><a href=\"api.html\">The API page</a> lists every table and function a mod can call, with parameters, errors, permissions and a short example.</p>\n\
 <h2>Report a problem</h2>\n\
