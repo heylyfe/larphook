@@ -1,57 +1,59 @@
-# Upstream analysis: LarpCity v1.3.1-amd-rc.4
+# Upstream analysis: LarpCity v1.3.1
 
-Source: `https://git.larpcity.xyz/larpcity/larp` (mirror `github.com/larpcity/larp`),
-tag `v1.3.1-amd-rc.4`.
+Source of truth: `https://git.larpcity.xyz/larpcity/larp` (the GitHub
+`larpcity/larp` repository is a read-only mirror).
 
-Verified in this session:
+Verified on 2026-12-15 from public source and docs only:
 
-```text
-git clone --depth 1 --branch v1.3.1-amd-rc.4 https://git.larpcity.xyz/larpcity/larp.git
-git rev-parse HEAD  -> 2554c234e05ef6e748407c03727e47ebd8eebe6f
-```
+| Ref | Commit | Note |
+|---|---|---|
+| tag `v1.3.1` | `354ae05c07240474a31cff0fe77d8512199324a9` | current stable release line |
+| branch `release/v1.3.1` | `01a5913403c77f5f86823079791e963f92998daf` | 11 Dec 2026; the loader code is unchanged for mods |
+| branch `main` | `93e415bab4cab031070f6c8b55096b6bdad54130` | 15 Dec 2026; same `LoadLibraryW` path |
 
-That matches the expected prefix `2554c234e0`. The earlier handoff only saw the
-short SHA; the full hash is now confirmed.
-
-All line numbers below are from that tree. This document records behaviour, not
-addresses: no game offset, signature or native ID is claimed anywhere.
+Line numbers are not quoted here because they move between releases. The
+functions named below are the stable references. This document records
+behaviour, not addresses: no game offset, signature or native ID is claimed
+anywhere.
 
 ## Decision
 
-Use the existing `mods\` loader. `LarpHook.dll` is an ordinary mod DLL; there is
-no proxy DLL, no patched `larp.exe` and no second loader. Upstream `AGENTS.md`
-lists "game mods" as an explicit non-goal for pull requests, so this project does
-not send an upstream patch and does not ask upstream to add hooks.
+Use the existing `mods\` loader. `larphook.dll` is an ordinary mod DLL; there
+is no proxy DLL, no patched `larp.exe` and no second loader. Upstream
+`AGENTS.md` lists "game mods" as an explicit non-goal for pull requests, so
+this project does not send an upstream patch and does not ask upstream to add
+hooks.
 
 Consequence: a native mod receives **no callbacks**. The framework therefore
 provides real, tested services (Lua, timers, events, storage, packages) and
 reports every game capability as unavailable.
 
-## Findings
+## Findings (verified in `apps/larp/src/mods.rs` and `main.rs`)
 
-| # | Area | Location | Behaviour | Thread | Verdict |
-|---|---|---|---|---|---|
-| 1 | Mod trigger | `apps/larp/src/main.rs:292` `let host = execute.then(host_name::apply);` | Mods load only with the `run --execute` command. | Main thread | Verified |
-| 2 | Load call | `main.rs:301-303` `advisor::check(..); mods::load_all(host);` | Runs after the host name is set and before `run::run` starts the title. | Main thread | Verified |
-| 3 | Loader order | `apps/larp/src/mods.rs:497` `load_all` | `load_mfg`, `note_fg_tools`, `load_winmm`, `load_mods`, then the host-name guard is dropped. | Main thread | Verified |
-| 4 | Folders | `mods.rs:439-454` `load_mods` | Scans `<root>\mods`, `<exe-dir>\mods` and `%LOCALAPPDATA%\larp\mods` for `.dll` and `.asi`; subfolders are not scanned; file names are deduplicated across folders. | Main thread | Verified |
-| 5 | Kill switch | `mods.rs:440` | `LARP_NO_MODS=1` returns before any folder is read. | Main thread | Preserved |
-| 6 | Load | `mods.rs:26-39` `load_library` | `LoadLibraryW` on the full path; failure returns the Windows error code. | Main thread, loader lock inside the call | Verified |
-| 7 | ViceHook | `mods.rs:355` `ASI_HOSTS`, `mods.rs:386` `load_folders` | `.asi` files beside a loaded `ViceHook.dll` are left to ViceHook; the DLL itself still loads. Duplicate host names are skipped. | Main thread | Preserved; LarpHook is a `.dll` in `mods\`, so this path does not apply |
-| 8 | Mod lifecycle | none | No init, frame, world or shutdown callback exists for mods. Only `DllMain` runs. | n/a | **Blocker** |
-| 9 | Logging | `crates/larp-core/src/logging.rs:63` `init` | Upstream writes `play.log`. | n/a | Not reused; LarpHook writes `larphook.log` |
-| 10 | Graphics | `crates/larp-gpu/src/host.rs` | Present and submit paths exist in the host, but nothing exposes them to a mod. | Render thread | Not used |
-| 11 | Input | `crates/larp-hle/src/modules/gameinput.rs` | The game's input module is translated in-process; no mod-facing interface. | Game thread | Not used |
-| 12 | Config | `crates/larp-core/src/config.rs` | Upstream reads `settings.ini` and `options.ini`; `config.toml` belongs to LarpHook only. | n/a | Not used |
-| 13 | Build info | `apps/larp/src/build.rs` | Exports two D3D12 agility data symbols. No version export for mods. | n/a | Fingerprint the executable instead |
+| # | Area | Function / file | Behaviour |
+|---|---|---|---|
+| 1 | Mod trigger | `main.rs`, `Command::Run` | `mods::load_all(host)` runs when the command is `run ... --execute`; the usual launchers use that path. Without `--execute` no mods are loaded. |
+| 2 | Load order | `mods::load_all` | Loads MFG Unlocker, notes frame-generation tools, loads `winmm.dll`, then calls `mods::load_mods`. |
+| 3 | Folders | `mods::load_mods` | Scans `<larp-root>\mods`, `<exe-dir>\mods` (usually `Larp\bin\mods`) and `%LOCALAPPDATA%\larp\mods` for files ending in `.dll` or `.asi`. Subfolders are not scanned. File names are deduplicated by lower-case name in that order. |
+| 4 | Kill switch | `mods::load_mods` | `LARP_NO_MODS=1` returns before any folder is read. |
+| 5 | Load call | `mods::load_library` | Calls `LoadLibraryW` on the full path of each file. A failure logs the Windows error code and returns the error. It does **not** call `GetProcAddress` and expects **no export**. Only `DllMain` runs. |
+| 6 | Export requirement | none | `larphook.dll` needs no exported init function. `LarpHook_GetAPI` is an optional extra for other native plugins that want the LarpHook C ABI. |
+| 7 | ViceHook | `ASI_HOSTS`, `mods::load_folders` | `.asi` files beside a loaded `ViceHook.dll` are left to ViceHook. A `.dll` such as `larphook.dll` is loaded by LarpCity itself. |
+| 8 | Mod lifecycle | none | No init, frame, shutdown, draw, audio, prompt, input or game-state callback exists for mods. `docs/controls-and-input.md` section 4 ("Native `mods\` Loader") confirms the same. |
+| 9 | Logging | `crates/larp-core/src/logging.rs` | Upstream writes `play.log`; LarpHook writes its own `larphook.log`. |
+| 10 | Graphics | `crates/larp-gpu` | Present and submit paths exist in the host, but nothing exposes them to a mod. |
+| 11 | Input | `crates/larp-hle/src/modules/gameinput.rs` | No mod-facing input interface. |
+| 12 | Config | `crates/larp-core/src/config.rs` | Upstream reads `settings.ini` and `options.ini`; `config.toml` belongs to LarpHook only. |
+| 13 | Build info | `apps/larp/Cargo.toml` / `build.rs` | No release export for mods. LarpHook reads the version resource of `bin\larp.exe` and otherwise hashes the executable. |
 
 ## What this means for integration
 
-1. **Startup is real.** `LarpHook.dll` is loaded by upstream; the DLL can start
-   its own thread and run the full framework.
-2. **Game state is not reachable.** No frame tick, world epoch, player pointer
-   or input queue is published. Any adapter that used guessed offsets would
-   violate the project rules, so none exists.
+1. **Startup is real.** `larphook.dll` is loaded by LarpCity with
+   `LoadLibraryW`; `DllMain` starts the runtime on its own thread and the
+   runtime uses `Larp\mods\LarpHook` derived from the DLL path.
+2. **Game state is not reachable.** No frame tick, draw, audio, prompt, world
+   epoch, player pointer or input queue is published. Any adapter that used
+   guessed offsets would violate the project rules, so none exists.
 3. **Anything that needs a frame hook stays blocked**, including an in-game
    overlay, FPS metrics, camera tools and entity handles.
 
@@ -70,8 +72,10 @@ callback or a documented host interface):
 ## Loader risks that remain
 
 - Native mods are trusted code with the game's privileges. Loader-lock mistakes
-  in a mod can hang the process; LarpHook only starts a thread in `DllMain`.
+  in a mod can hang the process; LarpHook only starts a thread in `DllMain` and
+  catches a panic in that thread.
 - `LoadLibraryW` never unloads. Native hot unloading stays unsupported.
 - The loader sorts by file name; a `mods\` plugin that expects an earlier mod
   must retry. A native package in `packages/` is loaded by LarpHook instead and
   receives init and shutdown.
+- `LARP_NO_MODS=1` disables every mod, including LarpHook.
