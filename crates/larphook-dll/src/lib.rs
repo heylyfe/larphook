@@ -239,7 +239,7 @@ mod tests {
         let load = larphook_core::logging::parse_loader_loaded(first).expect("proof line facts");
         assert_eq!(load.version, env!("CARGO_PKG_VERSION"));
         let comparable = |path: &str| {
-            path.replace('/', &std::path::MAIN_SEPARATOR.to_string())
+            path.replace('/', std::path::MAIN_SEPARATOR_STR)
                 .to_ascii_lowercase()
         };
         assert_eq!(
