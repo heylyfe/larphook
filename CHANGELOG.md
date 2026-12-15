@@ -2,6 +2,37 @@
 
 ## 0.5.0 — 2026-12-12
 
+### Added
+
+- Windows first: the loader DLL is now `larphook.dll`. LarpCity `v1.3.1`
+  loads it from `Larp\mods\` (also `Larp\bin\mods\` and
+  `%LOCALAPPDATA%\larp\mods`) with `LoadLibraryW` and needs no export, only
+  `DllMain`. A DLL in `Larp\bin\mods\` maps back to `Larp\mods\LarpHook`.
+  The shipped `compatibility.toml` now names `v1.3.1` and `adapter_version`
+  `0.5.0` so the version check can match this build.
+- Windows test that loads the built `larphook.dll` with `LoadLibraryW` in a
+  normal Windows process and checks runtime startup, package discovery in
+  `mods\LarpHook\packages`, `framework.ready`, timer ticks and the log file.
+- `build.ps1` at the repository root: one-step Windows build (format, clippy,
+  tests, release DLL and CLI) with Windows PowerShell 5.1 and no bash.
+- `tools\e2e.ps1`: PowerShell-only end-to-end check of `install.ps1`,
+  `doctor`, `install`, `ls`, `run` and `mock` against a temporary Larp folder.
+  The Windows CI job runs on `windows-latest` with no bash and also builds and
+  tests the native example DLL.
+- Release zip now includes the `LarpHook` config files and the install and
+  uninstall scripts, with PowerShell-only player steps.
+
+### Fixed
+
+- PowerShell scripts no longer use `Path.GetRelativePath` or
+  `-Encoding utf8NoBOM`, which fail in Windows PowerShell 5.1 on a stock
+  Windows 10/11 PC.
+- The startup thread catches a panic and writes it to the log instead of
+  losing the message.
+- Docs use PowerShell commands only, with no Unix line continuations, and say
+  clearly that LarpCity gives mods no draw, audio, prompt, frame, input or
+  game-state callbacks yet.
+
 ### Security
 
 - Hardened every file a stranger can write. Each refusal is one sentence and
@@ -30,7 +61,7 @@
   inputs and 11 manifest inputs plus a one-second mutation run of each target,
   so every CI run covers them. `fuzz_package` and `fuzz_manifest` run the same
   code for longer. No new toolchain.
-- `docs/SAFETY.md`: all 56 unsafe occurrences, one line each, with the rule used
+- `docs/SAFETY.md`: all 58 unsafe occurrences, one line each, with the rule used
   to count them. `cargo test -p larphook-core --test safety` fails when the
   count changes without that file. The audit found no block that could be
   removed: each one crosses the Win32 or C ABI or calls a function pointer.
