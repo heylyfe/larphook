@@ -1,7 +1,8 @@
 # Samples
 
 Three small mods. Each one is a complete package: copy its folder into
-`Larp/mods/LarpHook/packages/` and start LarpCity.
+`Larp\mods\LarpHook\packages\` and start LarpCity through its `run --execute`
+launcher.
 
 | Folder | Shows |
 |---|---|

@@ -8,10 +8,8 @@ assets and world reads. It needs no game and no game data.
 
 From the repository root:
 
-```
-larphook-cli mock examples/mock-demo \
-  --values examples/mock-demo/scene.toml \
-  --input examples/mock-demo/input.txt
+```powershell
+larphook-cli mock examples/mock-demo --values examples/mock-demo/scene.toml --input examples/mock-demo/input.txt
 ```
 
 The first lines are the calls the stand-in game recorded, each with its frame:

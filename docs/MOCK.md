@@ -12,10 +12,8 @@ This is a developer tool. It is not a game and it is not a player feature.
 
 From the repository root:
 
-```
-larphook-cli mock examples/mock-demo \
-  --values examples/mock-demo/scene.toml \
-  --input examples/mock-demo/input.txt
+```powershell
+larphook-cli mock examples/mock-demo --values examples/mock-demo/scene.toml --input examples/mock-demo/input.txt
 ```
 
 With no flags the run lasts 3 seconds of fake time: 188 frames of 16 ms.

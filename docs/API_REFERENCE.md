@@ -152,13 +152,25 @@ the mod, so the new values arrive with the next load.
 `mod_id`, `version`, `api_version`, `errors`, `timers`, `subscriptions`,
 `capabilities` (array).
 
-### Not implemented (blocked or future)
+### Not available inside LarpCity yet
 
-`Larp.Input`, `Larp.Player`, `Larp.World`, `Larp.Entity`, `Larp.Vehicle`,
-`Larp.Camera`, `Larp.Weather`, `Larp.Time`.
-They are absent, not stubs. Test with `hasCapability` before assuming anything.
-`Larp.UI` draws nothing and `Larp.Audio` plays nothing until the game exposes
-those hooks; both refuse a call when their permission or capability is off.
+LarpCity v1.3.1 gives mods no callbacks: no draw, audio, prompt, frame, input
+or game-state interface (`docs/UPSTREAM_ANALYSIS.md`). In the real loader:
+
+- `Larp.Draw` (`text`, `rect`, `clear`), `Larp.World` (`player`, `get`) and
+  `Larp.Input` (`isDown`, `mouse`) exist but refuse every call with
+  `UNSUPPORTED`.
+- `Larp.OnFrame` never calls back because no frame tick is delivered.
+- `Larp.UI` records prompts and draws nothing; `Larp.Audio` records calls and
+  plays nothing. Both refuse a call when their permission or capability is off.
+- `Larp.Time.now()` works from the loader's own clock; it does not read game
+  time.
+- `Larp.Player`, `Larp.Entity`, `Larp.Vehicle`, `Larp.Camera` and
+  `Larp.Weather` are absent, not stubs.
+
+Only `larphook-cli mock` and `larphook-cli run` (with a stand-in host) make
+draw, world, input and frame calls do something. Test with `hasCapability`
+before you assume anything.
 
 ### Error codes
 
@@ -187,9 +199,11 @@ typedef struct LarpHookAPI {
 
 Two ways to load a native plugin:
 
-- `Larp\mods\<name>.dll`: the upstream loader loads it. LarpHook does not see
-  it, so the plugin resolves `LarpHook_GetAPI` from `LarpHook.dll` itself and
-  retries if it is not loaded yet. Init and shutdown are **not** called.
+- `Larp\mods\<name>.dll`: LarpCity's loader calls `LoadLibraryW` on it and
+  expects no export, only `DllMain`. LarpHook does not see it as a package, so
+  the plugin resolves `LarpHook_GetAPI` from `larphook.dll` itself and retries
+  if it is not loaded yet (mods load in file-name order). Init and shutdown are
+  **not** called.
 - `packages\<id>\` with `type = "native"` (needs
   `security.allow_native_packages = true`): LarpHook calls `LoadLibraryW`, then
   `LarpHook_PluginInit(api)`. A non-zero result rejects the package. At clean

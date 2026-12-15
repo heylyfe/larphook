@@ -13,7 +13,7 @@
 | `larphook-diagnostics` | Session record, recovery, diagnostic ZIP |
 | `larphook-runtime` | Startup sequence, package loading, script pump, ABI state |
 | `larphook-win` | `kernel32` glue: module paths, `DisableThreadLibraryCalls` |
-| `larphook-dll` | The `LarpHook.dll` cdylib: `DllMain`, `LarpHook_GetAPI` |
+| `larphook-dll` | The `larphook.dll` cdylib: `DllMain`, `LarpHook_GetAPI` |
 | `larphook-cli` | `larphook-cli.exe` |
 
 ## Threads
@@ -25,12 +25,18 @@ Game main thread            LarpHook init thread (detached)
                                startup sequence
                                loop: tick, sleep 2 ms
                                on DLL_PROCESS_DETACH: signal_shutdown -> clean stop
+
+LarpCity gives the DLL no callbacks. The init thread never enters the game
+thread; every game operation is refused by `DetachedHost`.
 ```
 
 - Everything Lua, timers and packages run on the init thread. The game thread is
   never entered, so no thread-affinity rule can be broken by a script.
 - `DllMain` does three things only: disable thread notifications, start the
-  thread, and store an atomic flag on detach.
+  thread, and store an atomic flag on detach. A panic in the startup thread is
+  caught and logged so it cannot end the game process.
+- The DLL derives `<Larp>` from its own path (`Larp\mods\larphook.dll` or
+  `Larp\bin\mods\larphook.dll`) and uses `Larp\mods\LarpHook` for all files.
 - The ABI statics are set before any plugin can resolve `LarpHook_GetAPI`.
 
 ## Startup sequence
@@ -115,7 +121,8 @@ LarpHook loads native packages from `packages/` itself when
 `LarpHook_PluginShutdown` in reverse load order and leaves the DLL loaded.
 The loader sits behind a `NativePluginLoader` trait so Linux tests use a mock.
 The loader ran on Windows x64 with the example DLL; loading inside the game is
-not tested.
+not tested. The built `larphook.dll` is loaded with `LoadLibraryW` in Windows CI
+to prove runtime startup and package loading in a normal process.
 
 ## Deliberate non-features
 

@@ -3,14 +3,15 @@
 A C++ native package. LarpHook loads the DLL, checks the ABI result and calls
 `LarpHook_PluginShutdown` at clean exit. Do not call the API from `DllMain`.
 
-Build (Windows x64, Developer PowerShell):
+Build and copy it with PowerShell (Windows x64, Developer PowerShell; no bash
+or Unix tools needed):
 
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release
-mkdir C:\path\to\Larp\mods\LarpHook\packages\native.example
-copy build\Release\larphook_native_example.dll C:\path\to\Larp\mods\LarpHook\packages\native.example\
-copy mod.toml C:\path\to\Larp\mods\LarpHook\packages\native.example\
+New-Item -ItemType Directory -Force -Path "C:\path\to\Larp\mods\LarpHook\packages\native.example" | Out-Null
+Copy-Item build\Release\larphook_native_example.dll "C:\path\to\Larp\mods\LarpHook\packages\native.example\"
+Copy-Item mod.toml "C:\path\to\Larp\mods\LarpHook\packages\native.example\"
 ```
 
 Then set `security.allow_native_packages = true` in `config.toml`.
