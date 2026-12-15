@@ -238,15 +238,19 @@ mod tests {
         assert!(first.contains("[loader] loaded: "), "{first}");
         let load = larphook_core::logging::parse_loader_loaded(first).expect("proof line facts");
         assert_eq!(load.version, env!("CARGO_PKG_VERSION"));
+        let comparable = |path: &str| {
+            path.replace('/', &std::path::MAIN_SEPARATOR.to_string())
+                .to_ascii_lowercase()
+        };
         assert_eq!(
-            load.dll.to_ascii_lowercase(),
-            installed.display().to_string().to_ascii_lowercase(),
+            comparable(&load.dll),
+            comparable(&installed.display().to_string()),
             "the loaded line must name the full DLL path"
         );
         let process = std::env::current_exe().expect("test executable path");
         assert_eq!(
-            load.process.to_ascii_lowercase(),
-            process.display().to_string().to_ascii_lowercase(),
+            comparable(&load.process),
+            comparable(&process.display().to_string()),
             "the loaded line must name the full process path"
         );
         assert!(
