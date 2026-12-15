@@ -1,5 +1,5 @@
 # Same channel, targets and components as the upstream release this framework
-# targets (LarpCity v1.3.1-amd-rc.4).
+# targets (LarpCity v1.3.1).
 [toolchain]
 channel = "1.98.1"
 targets = ["x86_64-pc-windows-msvc"]

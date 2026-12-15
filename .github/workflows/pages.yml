@@ -28,11 +28,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the site folder
+        shell: pwsh
         run: |
-          mkdir -p _site
-          cp docs/index.html _site/index.html
-          cp docs/api.html _site/api.html
-          ls -l _site
+          New-Item -ItemType Directory -Force -Path _site | Out-Null
+          Copy-Item docs/index.html _site/index.html
+          Copy-Item docs/api.html _site/api.html
+          Get-ChildItem _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

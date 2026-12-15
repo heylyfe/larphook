@@ -29,36 +29,48 @@ jobs:
           cargo run -q -p larphook-lua --bin larphook-apidoc
           git diff --exit-code -- docs/api.html docs/index.html
       - name: The site names the real release asset
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 - <<'PY'
-          import json, subprocess, sys, tomllib
-          data = tomllib.load(open("tools/site.toml", "rb"))["release"]
-          out = subprocess.run(
-              ["gh", "api", f"repos/heylyfe/larphook/releases/tags/{data['tag']}"],
-              capture_output=True, text=True, check=True)
-          assets = {asset["name"]: asset for asset in json.loads(out.stdout)["assets"]}
-          if data["asset"] not in assets:
-              sys.exit(f"release {data['tag']} has no asset {data['asset']}: {sorted(assets)}")
-          asset = assets[data["asset"]]
-          if asset["size"] != data["size"]:
-              sys.exit(f"asset size {asset['size']} does not match site.toml {data['size']}")
-          digest = (asset.get("digest") or "")
-          if digest and digest.removeprefix("sha256:") != data["sha256"]:
-              sys.exit(f"asset digest {digest} does not match site.toml")
-          print("asset ok:", asset["size"], "bytes", digest)
-          PY
+          $text = Get-Content tools/site.toml -Raw
+          function Get-Value([string]$key) {
+              $pattern = '(?m)^{0}\s*=\s*"([^"]+)"' -f [regex]::Escape($key)
+              $m = [regex]::Match($text, $pattern)
+              if (-not $m.Success) { throw "site.toml has no $key" }
+              return $m.Groups[1].Value
+          }
+          $tag = Get-Value 'tag'
+          $assetName = Get-Value 'asset'
+          $size = [int64]([regex]::Match($text, '(?m)^size\s*=\s*(\d+)').Groups[1].Value)
+          $sha = Get-Value 'sha256'
+          $release = gh api "repos/heylyfe/larphook/releases/tags/$tag" | ConvertFrom-Json
+          $asset = $release.assets | Where-Object { $_.name -eq $assetName }
+          if (-not $asset) { throw "release $tag has no asset $assetName" }
+          if ($asset.size -ne $size) { throw "asset size $($asset.size) does not match site.toml $size" }
+          $digest = [string]$asset.digest
+          if ($digest -and ($digest -replace '^sha256:', '') -ne $sha) {
+              throw "asset digest $digest does not match site.toml $sha"
+          }
+          Write-Host "asset ok: $($asset.size) bytes $digest"
       - name: Build cdylib and CLI
         run: cargo build --workspace --release -p larphook-dll -p larphook-cli
       - name: C ABI layout
+        shell: pwsh
         run: |
-          cc -std=c11 -I sdk/include tests/abi/abi_layout.c -o /tmp/abi_layout
-          /tmp/abi_layout
+          $cc = (Get-Command gcc -ErrorAction SilentlyContinue).Source
+          if (-not $cc) { $cc = (Get-Command cc).Source }
+          & $cc -std=c11 -I sdk/include tests/abi/abi_layout.c -o abi_layout
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./abi_layout
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows:
-    name: Windows x64
-    runs-on: windows-2022
+    name: Windows x64 (no bash)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.98.1
@@ -66,20 +78,26 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Tests
-        run: cargo test --workspace
-      - name: Build DLL and CLI
-        run: cargo build --workspace --release -p larphook-dll -p larphook-cli
-      - name: Release zip
-        run: pwsh tools/package.ps1 -OutDir dist
+      - name: Build, format, clippy and tests (one-step script)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
+      - name: Release package
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -OutDir dist
+      - name: CLI end to end (doctor, install, ls, run, mock)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\e2e.ps1
       - name: Native SDK example
         run: |
           cmake -S examples/native-example -B build-native -A x64
           cmake --build build-native --config Release
+      - name: Native plugin loader on Windows
+        run: |
+          $env:LARPHOOK_TEST_NATIVE_DLL = (Resolve-Path 'build-native\Release\larphook_native_example.dll').Path
+          cargo test -p larphook-runtime --test native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: larphook-win64
           path: |
-            target/release/LarpHook.dll
+            target/release/larphook.dll
             target/release/larphook-cli.exe
+            dist/*.zip

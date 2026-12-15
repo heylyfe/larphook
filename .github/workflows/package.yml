@@ -15,7 +15,10 @@ permissions:
 jobs:
   package:
     name: Build the zip and attach it
-    runs-on: windows-2022
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
     steps:
       - uses: actions/checkout@v5
         with:
@@ -23,9 +26,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: Swatinem/rust-cache@v2
       - name: Build the loader and the CLI
-        run: cargo build --release -p larphook-dll -p larphook-cli
+        run: |
+          cargo build --release -p larphook-dll -p larphook-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Make the zip
-        run: pwsh tools/package.ps1 -OutDir dist
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\package.ps1 -OutDir dist
       - name: Keep the zip with the run
         uses: actions/upload-artifact@v4
         with:
@@ -35,4 +40,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$env:TAG" dist/*.zip --clobber
+        run: |
+          $zips = @(Get-ChildItem -Path dist -Filter '*.zip')
+          if ($zips.Count -eq 0) { throw 'no zip found in dist' }
+          foreach ($zip in $zips) {
+            gh release upload $env:TAG $zip.FullName --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

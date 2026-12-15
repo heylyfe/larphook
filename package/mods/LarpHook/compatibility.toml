@@ -24,10 +24,12 @@ hot_reload = false
 max_file_size_mb = 4
 retained_files = 3
 
+# LarpCity loads mods from mods\ with LoadLibraryW. It gives a mod no
+# callbacks, so every game capability below stays false.
 [build]
-release = "v1.3.1-amd-rc.4"
+release = "v1.3.1"
 architecture = "x86_64"
-adapter_version = "0.2.0"
+adapter_version = "0.5.0"
 
 [capabilities]
 logging = true

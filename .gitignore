@@ -1,6 +1,10 @@
 /target
-/package/mods/LarpHook.dll
+/package/mods/larphook.dll
 *.larpmod
 *.zip
 # The stand-in game keeps storage and config here.
 .larphook-mock/
+
+/package/tools/larphook-cli.exe
+/SHA256SUMS.txt
+/dist/
