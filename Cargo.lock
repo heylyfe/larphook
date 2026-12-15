@@ -506,6 +506,7 @@ dependencies = [
  "larphook-core",
  "larphook-runtime",
  "larphook-win",
+ "tempfile",
 ]
 
 [[package]]
