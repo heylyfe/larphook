@@ -116,10 +116,10 @@ pub unsafe fn module_path(module: *mut c_void) -> Option<PathBuf> {
     unsafe { module_file(module) }
 }
 
-/// The path of `module`.
+/// The path of `module`, or of the process executable when `module` is null.
 ///
 /// # Safety
-/// `module` must be a live module handle.
+/// `module` must be a live module handle, or null for the main executable.
 unsafe fn module_file(module: *mut c_void) -> Option<PathBuf> {
     // 32,768 UTF-16 units covers the Windows long-path limit.
     let mut buffer = vec![0u16; 32768];
@@ -130,6 +130,14 @@ unsafe fn module_file(module: *mut c_void) -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])))
+}
+
+/// Full path of the process executable that loaded this DLL, from
+/// `GetModuleFileNameW(NULL, ...)`. The path is never guessed from the current
+/// directory.
+pub fn process_path() -> Option<PathBuf> {
+    // SAFETY: null asks Windows for the main executable's path.
+    unsafe { module_file(std::ptr::null_mut()) }
 }
 
 /// Claim the one runtime slot for `root` in this process.

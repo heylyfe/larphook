@@ -125,25 +125,15 @@ impl Logger {
         if level > inner.level {
             return false;
         }
-        let timestamp = timestamp(SystemTime::now());
-        let mod_field = mod_id.map(|id| format!("[{id}] ")).unwrap_or_default();
-        let code_field = code.map(|code| format!(" ({code})")).unwrap_or_default();
-        let line = format!(
-            "[{timestamp}] [{:<5}] [{subsystem}] {mod_field}{message}{code_field}\n",
-            level.as_str()
-        );
-        let bytes = line.len() as u64;
-        if inner.size + bytes > inner.max_bytes {
-            rotate(&mut inner);
-        }
-        let written = match inner.file.as_mut() {
-            Some(file) => file.write_all(line.as_bytes()).is_ok(),
-            None => false,
-        };
-        if written {
-            inner.size += bytes;
-        }
-        written
+        write_line(&mut inner, level, subsystem, mod_id, code, message)
+    }
+
+    /// Write one INFO line even when the configured level hides INFO. The
+    /// loader uses this for the "loaded" proof line and the final "shutdown"
+    /// line, so both stay in the log at every log level.
+    pub fn log_always(&self, subsystem: &str, message: &str) -> bool {
+        let mut inner = self.inner.lock().expect("log lock");
+        write_line(&mut inner, LogLevel::Info, subsystem, None, None, message)
     }
 
     /// Log at most `per_second` lines with the same key. Returns true when the
@@ -178,6 +168,35 @@ impl Logger {
             let _ = file.flush();
         }
     }
+}
+
+fn write_line(
+    inner: &mut Inner,
+    level: LogLevel,
+    subsystem: &str,
+    mod_id: Option<&str>,
+    code: Option<ErrorCode>,
+    message: &str,
+) -> bool {
+    let timestamp = timestamp(SystemTime::now());
+    let mod_field = mod_id.map(|id| format!("[{id}] ")).unwrap_or_default();
+    let code_field = code.map(|code| format!(" ({code})")).unwrap_or_default();
+    let line = format!(
+        "[{timestamp}] [{:<5}] [{subsystem}] {mod_field}{message}{code_field}\n",
+        level.as_str()
+    );
+    let bytes = line.len() as u64;
+    if inner.size + bytes > inner.max_bytes {
+        rotate(inner);
+    }
+    let written = match inner.file.as_mut() {
+        Some(file) => file.write_all(line.as_bytes()).is_ok(),
+        None => false,
+    };
+    if written {
+        inner.size += bytes;
+    }
+    written
 }
 
 fn open(path: &Path) -> (Option<File>, u64) {
@@ -240,6 +259,64 @@ pub fn timestamp(time: SystemTime) -> String {
     let minute = (of_day % 3600) / 60;
     let second = of_day % 60;
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+/// The facts from the loader's `loaded` line in `larphook.log`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoaderLoad {
+    pub version: String,
+    pub dll: String,
+    pub process: String,
+    pub time: String,
+}
+
+impl LoaderLoad {
+    /// One line with the same facts, for `larphook-cli doctor`.
+    pub fn one_line(&self) -> String {
+        format!(
+            "LarpHook {} | dll {} | process {} | time {}",
+            self.version, self.dll, self.process, self.time
+        )
+    }
+}
+
+/// Build the message of the loader proof line. The logger adds its own
+/// timestamp before the message; the `time` field states the load moment too.
+pub fn loader_loaded_message(version: &str, dll: &Path, process: &Path, time: &str) -> String {
+    format!(
+        "loaded: LarpHook {version} | dll {} | process {} | time {time}",
+        dll.display(),
+        process.display()
+    )
+}
+
+/// Read the facts from a loader proof line. Returns `None` for any other
+/// line, or for a line that is cut off or has extra fields.
+pub fn parse_loader_loaded(line: &str) -> Option<LoaderLoad> {
+    if !line.contains("[loader]") {
+        return None;
+    }
+    let marker = "loaded: ";
+    let start = line.find(marker)? + marker.len();
+    let mut parts = line[start..].split(" | ");
+    let version = parts.next()?.strip_prefix("LarpHook ")?;
+    let dll = parts.next()?.strip_prefix("dll ")?;
+    let process = parts.next()?.strip_prefix("process ")?;
+    let time = parts.next()?.strip_prefix("time ")?;
+    if parts.next().is_some()
+        || version.is_empty()
+        || dll.is_empty()
+        || process.is_empty()
+        || time.is_empty()
+    {
+        return None;
+    }
+    Some(LoaderLoad {
+        version: version.to_owned(),
+        dll: dll.to_owned(),
+        process: process.to_owned(),
+        time: time.to_owned(),
+    })
 }
 
 /// Howard Hinnant's `civil_from_days`, valid for the whole proleptic range.
@@ -347,6 +424,43 @@ mod tests {
         assert!(rotation_name(&path, 3).exists(), "three old files stay");
         assert!(!rotation_name(&path, 4).exists());
         assert!(fs::metadata(&path).unwrap().len() <= 600);
+    }
+
+    #[test]
+    fn log_always_writes_at_error_level_for_loader_lines() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("larphook.log");
+        let logger = Logger::new(LogLevel::Error, &path, 1 << 20, 1);
+        assert!(!logger.log(LogLevel::Info, "core", None, None, "hidden"));
+        assert!(logger.log_always("loader", "loaded: proof"));
+        assert!(logger.log_always("core", "shutdown"));
+        logger.flush();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[loader] loaded: proof"), "{text}");
+        assert!(text.ends_with("shutdown\n"), "{text}");
+        assert!(!text.contains("hidden"), "{text}");
+    }
+
+    #[test]
+    fn loader_loaded_line_round_trips_with_spaces_in_paths() {
+        let dll = Path::new("C:\\Larp Game Folder\\mods\\larphook.dll");
+        let process = Path::new("C:\\Larp Game Folder\\bin\\larp.exe");
+        let message = loader_loaded_message("0.5.0", dll, process, "2026-12-15T10:00:00.000Z");
+        let line = format!("[2026-12-15T10:00:00.000Z] [INFO ] [loader] {message}");
+        let load = parse_loader_loaded(&line).expect("the proof line parses");
+        assert_eq!(load.version, "0.5.0");
+        assert_eq!(load.dll, dll.display().to_string());
+        assert_eq!(load.process, process.display().to_string());
+        assert_eq!(load.time, "2026-12-15T10:00:00.000Z");
+        assert_eq!(
+            load.one_line(),
+            "LarpHook 0.5.0 | dll C:\\Larp Game Folder\\mods\\larphook.dll | process C:\\Larp Game Folder\\bin\\larp.exe | time 2026-12-15T10:00:00.000Z"
+        );
+        assert!(parse_loader_loaded("[INFO ] [core] loaded: not the loader").is_none());
+        assert!(
+            parse_loader_loaded("[INFO ] [loader] loaded: LarpHook 0.5.0 | dll x | process y")
+                .is_none()
+        );
     }
 
     #[test]

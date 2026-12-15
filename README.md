@@ -117,6 +117,16 @@ and `DllMain` still returns `TRUE`. Packages that can be read still load. The
 DLL does not fall back to the working directory or the temp folder, so it
 never writes outside the mods folder.
 
+The first line of each run in `larphook.log` is a `loaded` line. It gives the
+loader version, the full DLL path, the full process path and the time. This
+line is written at every log level. At process exit the loader tries to append
+a final `shutdown` line. That last line is skipped when the log cannot be
+written or Windows does not give the loader a safe moment.
+
+`larphook-cli --root C:\Larp doctor` reads the newest `loaded` line from the
+log and prints it as one `last load` line with the same facts. That shows
+which DLL and which `larp.exe` the loader last saw.
+
 A DLL placed in `Larp\bin\mods` maps back to the same `Larp\mods\LarpHook`
 folder. If both `Larp\mods\larphook.dll` and `Larp\bin\mods\larphook.dll` are
 loaded, the runtime starts only once. A DLL in `%LOCALAPPDATA%\larp\mods` uses

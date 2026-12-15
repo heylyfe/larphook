@@ -8,14 +8,14 @@ Windows PowerShell 5.1, no bash).
 
 ```text
 cargo test --workspace
-368 passed, 0 failed (9 ignored benchmarks)
+371 passed, 0 failed (9 ignored benchmarks)
 ```
 
 | Crate / suite | Tests |
 |---|---|
 | `larphook-cli` (unit) | 12 |
-| `larphook-cli` (install, ls, mock, run, scaffold, toggle, trust) | 67 |
-| `larphook-core` (unit, includes text guards) | 62 |
+| `larphook-cli` (doctor, install, ls, mock, run, scaffold, toggle, trust) | 68 |
+| `larphook-core` (unit, includes text guards) | 64 |
 | `larphook-core` (unsafe count guard) | 2 |
 | `larphook-diagnostics` | 3 |
 | `larphook-events` | 9 |
@@ -31,9 +31,11 @@ cargo test --workspace
 The in-process DLL tests exist only on Windows and run there in CI:
 `the_dll_starts_the_runtime_and_loads_a_package_when_loaded`,
 `the_dll_finds_its_own_folder_when_the_working_directory_is_elsewhere`,
-`the_dll_still_loads_when_logs_cannot_be_written` and
-`two_copies_of_the_dll_start_the_runtime_only_once` (all use `LoadLibraryW` on
-the built `larphook.dll`). The native loader test
+`the_dll_still_loads_when_logs_cannot_be_written`,
+`two_copies_of_the_dll_start_the_runtime_only_once` and
+`the_log_starts_with_loaded_and_ends_with_shutdown_on_process_exit` (all use
+`LoadLibraryW` on the built `larphook.dll`; the last one runs a child test
+process and reads its log after exit). The native loader test
 `the_windows_loader_initialises_a_real_plugin_dll` also exists only on Windows.
 
 Coverage includes: config migration and quarantine, log rotation, event ordering
@@ -97,7 +99,11 @@ folder with files in it, and check that an edited file is left alone. Event bus
 tests check that the per-event index follows `unsubscribe` and owner cleanup.
 Doctor tests cover a good install, a missing executable, an unsigned package
 under `warn`, a permission that `compatibility.toml` does not allow, and the
-log path, size and rotation. Audio and prompt tests check the recording null
+log path, size and rotation. A real CLI doctor test writes two `loaded` lines
+to a log and checks that the output has one `last load` line with the facts
+from the last load: version, DLL path, process path and time. Logging tests
+check the `loaded` line format with spaces in paths, the optional `shutdown`
+line, and that both are written even when the log level is `error`. Audio and prompt tests check the recording null
 backends: a call with the permission or capability off is refused, a call with
 the permission on records the exact request, an escaping name is refused, a
 prompt can be listed, activated, removed and is removed when the mod unloads.
@@ -108,8 +114,10 @@ maps back to `Larp\mods\LarpHook`. The read-only startup test blocks the data,
 logs and cache folders with files and proves the runtime still starts and loads
 a package. The Windows DLL tests prove the log appears beside the DLL when the
 working directory is another folder with a space, that a blocked log and cache
-folder still lets the DLL and its package load, and that copies in `Larp\mods`
-and `Larp\bin\mods` start the runtime only once.
+folder still lets the DLL and its package load, that copies in `Larp\mods`
+and `Larp\bin\mods` start the runtime only once, that the first line has the
+loader version, full DLL path, full process path and time, and that a child
+process exit leaves `shutdown` as the last line.
 
 ## Checks run
 
@@ -117,10 +125,10 @@ and `Larp\bin\mods` start the runtime only once.
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` (Linux) | 368 pass, 0 fail, 9 ignored |
+| `cargo test --workspace` (Linux) | 371 pass, 0 fail, 9 ignored |
 | Local C ABI layout (C compiler, Linux) | Pass; run by Linux CI |
 | Windows `build.ps1`: format, clippy, tests, debug DLL build, release build, checksums | Run by Windows CI on `windows-latest` |
-| Windows in-process DLL tests (`LARPHOOK_TEST_DLL`, real `LoadLibraryW`: normal folder, another working directory with a space, blocked log folder, two copies) | Run by Windows CI |
+| Windows in-process DLL tests (`LARPHOOK_TEST_DLL`, real `LoadLibraryW`: normal folder and `loaded` line facts, another working directory with a space, blocked log folder, two copies, child process exit with final `shutdown` line) | Run by Windows CI |
 | Windows `tools\package.ps1 -OutDir dist` | Run by Windows CI |
 | Windows `tools\e2e.ps1`: `install.ps1`, `doctor`, `mods pack`, `install`, `ls`, `run`, `mock` | Run by Windows CI |
 | Windows native SDK example: `cmake -S examples/native-example -B build-native -A x64` and `cmake --build build-native --config Release` | Run by Windows CI |
@@ -156,6 +164,7 @@ not tested.
    - `[native] [native.example] shutdown`
    - `[native] native example stopped` (from `LarpHook_PluginShutdown`)
    - `[core] stopped`
+   - `[core] shutdown` (the last line)
 6. Run the negative case: set `allow_native_packages = false` and start again.
    Confirm the log has no `[packages] [native.example] native plugin loaded`
    line and no `[native] [native.example] shutdown` line, and that
@@ -172,7 +181,7 @@ Record these facts:
 | Log lines from step 5, copied as-is | |
 | Exact error text, if a step failed | |
 | `native example started` and `native example stopped` each appear once | |
-| Shutdown ran before `[core] stopped` | |
+| Shutdown ran before `[core] shutdown` | |
 | Game exited without a crash or hang | |
 | Negative case rejected the package | |
 
@@ -190,8 +199,9 @@ process working directory.
 
 1. Normal load: waits up to 20 seconds for the log file to contain
    `[packages] [sample.event-loop] loaded`, `event loop ready in` and
-   `loop tick 1`. It checks that the log says `LarpHook` and that startup notes
-   the missing `compatibility.toml`.
+   `loop tick 1`. It checks that the log says `LarpHook`, that startup notes
+   the missing `compatibility.toml`, and that the first line has the loader
+   version, full DLL path, full process path and a timestamp.
 2. Working directory elsewhere: the Larp folder and the working directory both
    have spaces in their names. It checks that the log appears in
    `<root>\mods\LarpHook\logs\larphook.log` and that the working directory stays
@@ -203,6 +213,9 @@ process working directory.
 4. Two copies: one DLL in `Larp\mods` and one in `Larp\bin\mods`. It checks
    that the package load line and the startup line each appear once, and that
    `Larp\bin\mods\LarpHook` is not created.
+5. Process exit: a child test process loads the DLL, waits for a package tick,
+   then exits. The parent reads the log and checks that the first line is the
+   `loaded` proof line and the last line ends with `shutdown`.
 
 No game process is started, no game files are used, and each temporary folder
 is left for the OS to clean after process exit because the loaded DLL stays

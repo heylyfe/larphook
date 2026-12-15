@@ -24,7 +24,8 @@ Game main thread            LarpHook init thread (detached)
                              runtime::start_from_dll
                                startup sequence
                                loop: tick, sleep 2 ms
-                               on DLL_PROCESS_DETACH: signal_shutdown -> clean stop
+                               on DLL_PROCESS_DETACH: set stop flag;
+                               on process exit append "shutdown" line
 
 LarpCity gives the DLL no callbacks. The init thread never enters the game
 thread; every game operation is refused by `DetachedHost`.
@@ -33,8 +34,12 @@ thread; every game operation is refused by `DetachedHost`.
 - Everything Lua, timers and packages run on the init thread. The game thread is
   never entered, so no thread-affinity rule can be broken by a script.
 - `DllMain` does three things only: disable thread notifications, start the
-  thread, and store an atomic flag on detach. It always returns `TRUE`. A panic
-  in the startup thread is caught and logged so it cannot end the game process.
+  thread, and on detach set the stop flag. When Windows says the process is
+  terminating, detach also tries to append a final `shutdown` line to the log
+  inside the LarpHook folder. That append takes no logger lock and ignores any
+  error, so it never blocks or fails the game exit. `DllMain` always returns
+  `TRUE`. A panic in the startup thread is caught and logged so it cannot end
+  the game process.
 - The DLL gets its own path from the module handle Windows gives to `DllMain`.
   It never uses the current working directory or `argv[0]`, so spaces in the
   path and a launcher in another folder are safe.
@@ -55,6 +60,7 @@ ensure directories
   load config (corrupt file quarantined, defaults used)
   open logger with rotation
   install diagnostic logger handle
+  write the loader "loaded" line (version, DLL path, process path, time)
   build fingerprint + capability set from the host adapter
   begin session record (previous unclean session reported)
   load compatibility.toml, intersect capabilities
@@ -68,6 +74,21 @@ Any single package failure is recorded and skipped; the rest continue. A
 failure to write the log, a folder or `session.json` does not stop startup:
 the runtime continues without that file. A failure before the script host
 exists returns a diagnostic and no runtime, unless it is only a write error.
+
+## Loader proof in the log
+
+When the DLL starts the runtime, the first line of that run is:
+
+```text
+[time] [INFO ] [loader] loaded: LarpHook <version> | dll <full DLL path> | process <full process path> | time <time>
+```
+
+The DLL path comes from the module handle Windows gave to `DllMain`. The
+process path comes from `GetModuleFileNameW(NULL, ...)`. The line is written
+even when the configured log level hides INFO. The runtime ends a clean stop
+with a final `shutdown` line; on process termination `DllMain` appends the same
+line directly without the logger lock. `larphook-cli doctor` reads the newest
+`loaded` line and prints its facts as one `last load` line.
 
 ## Event bus
 
@@ -134,8 +155,10 @@ The loader sits behind a `NativePluginLoader` trait so Linux tests use a mock.
 The loader ran on Windows x64 with the example DLL; loading inside the game is
 not tested. The built `larphook.dll` is loaded with `LoadLibraryW` in Windows CI
 to prove runtime startup and package loading in a normal process, from another
-working directory with a space, with blocked log and cache folders, and with
-a second copy in `Larp\bin\mods` that must not start a second runtime.
+working directory with a space, with blocked log and cache folders, with a
+second copy in `Larp\bin\mods` that must not start a second runtime, with the
+loader `loaded` line facts, and with a child process that exits and leaves a
+final `shutdown` line.
 
 ## Deliberate non-features
 

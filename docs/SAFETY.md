@@ -16,7 +16,7 @@ says what the block is for.
 - The lint name `unsafe_op_in_unsafe_fn` is not a token occurrence and is not
   counted.
 
-Total unsafe occurrences: 60
+Total unsafe occurrences: 61
 
 ## Where they are
 
@@ -41,11 +41,11 @@ Total unsafe occurrences: 60
 | Line | Purpose |
 |---|---|
 | 28 | `#[unsafe(no_mangle)]` keeps the exported `DllMain` name that Windows calls. |
-| 37 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
-| 66 | Calls `module_path` with the module handle Windows gave to `DllMain` to find the DLL path. |
-| 89 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
-| 102 | Test-only `unsafe extern "system"` block that imports `LoadLibraryW` for the in-process DLL tests. |
-| 171 | Test-only call to `LoadLibraryW` with a live NUL-terminated path to the built DLL. |
+| 33 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
+| 63 | Calls `module_path` with the module handle Windows gave to `DllMain` to find the DLL path. |
+| 86 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
+| 100 | Test-only `unsafe extern "system"` block that imports `LoadLibraryW` for the in-process DLL tests. |
+| 169 | Test-only call to `LoadLibraryW` with a live NUL-terminated path to the built DLL. |
 
 ### `crates/larphook-host/src/native.rs` (6)
 
@@ -76,7 +76,7 @@ Test-only plugin callbacks: `log` (210), `CStr::from_ptr` inside it (215),
 `capability` (221) and `version` (225). They exist so the native loading path
 can be tested without a real mod DLL.
 
-### `crates/larphook-win/src/lib.rs` (27)
+### `crates/larphook-win/src/lib.rs` (28)
 
 | Line | Purpose |
 |---|---|
@@ -97,16 +97,17 @@ can be tested without a real mod DLL.
 | 111 | `module_path`: its body calls Win32 with the handle from `DllMain`. |
 | 116 | `module_file(module)` reads that module's path. |
 | 123 | `module_file`: its body calls Win32. |
-| 128 | `GetModuleFileNameW` writes the path into a buffer large enough for a long path. |
-| 150 | `CreateMutexW` claims the one runtime slot for this Larp folder in this process. |
-| 155 | `GetLastError` checks whether the named mutex already existed. |
-| 158 | `CloseHandle` closes a duplicate mutex handle; the first handle stays open until the process exits. |
-| 182 | Second `unsafe extern "system"` block for the version APIs. |
-| 208 | `GetFileVersionInfoSizeW` asks for the version block size. |
-| 214 | `GetFileVersionInfoW` fills the version block. |
-| 241 | Block that calls `VerQueryValueW` for the language and code page. |
-| 258 | `VerQueryValueW` reads one value from the block. |
-| 266 | `slice::from_raw_parts` reads the UTF-16 string that Win32 returned. |
+| 128 | `GetModuleFileNameW` writes the module or process path into a large buffer. |
+| 140 | `process_path` asks `GetModuleFileNameW(NULL, ...)` for the process executable path. |
+| 158 | `CreateMutexW` claims the one runtime slot for this Larp folder in this process. |
+| 163 | `GetLastError` checks whether the named mutex already existed. |
+| 166 | `CloseHandle` closes a duplicate mutex handle; the first handle stays open until the process exits. |
+| 190 | Second `unsafe extern "system"` block for the version APIs. |
+| 216 | `GetFileVersionInfoSizeW` asks for the version block size. |
+| 222 | `GetFileVersionInfoW` fills the version block. |
+| 249 | Block that calls `VerQueryValueW` for the language and code page. |
+| 266 | `VerQueryValueW` reads one value from the block. |
+| 274 | `slice::from_raw_parts` reads the UTF-16 string that Win32 returned. |
 
 ## What was removed
 
@@ -122,6 +123,13 @@ It never uses the current working directory or `argv[0]`. All files it writes
 are under the LarpHook folder in the mods folder, for example
 `Larp\mods\LarpHook\logs\larphook.log`, `data\session.json` and the package
 storage files. A DLL in `Larp\bin\mods` maps back to `Larp\mods\LarpHook`.
+
+At startup the DLL writes one `loaded` line to `larphook.log` with the loader
+version, the full DLL path, the full process path from
+`GetModuleFileNameW(NULL, ...)` and the time. At process exit it tries to
+append a final `shutdown` line to the same log path. That append takes no
+logger lock, catches every error and does not run for a plain `FreeLibrary`
+unload. All of these writes stay in the LarpHook log folder.
 
 If a folder or the log file cannot be written, startup continues without it.
 There is no fallback to the working directory or the system temp folder, so

@@ -8,7 +8,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use larphook_core::buildinfo::{
     BuildInfo, CompatibilityManifest, CompatibilityStatus, ExeHashDecision, SignaturePolicy,
@@ -105,8 +105,49 @@ fn install_api_state(logger: Arc<Logger>, capabilities: CapabilitySet) {
 /// Set from `DllMain` on process detach. Checked by the runtime loop.
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
+/// The log path from the DLL startup, so process detach can append the last
+/// line without taking the logger lock.
+static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
+/// Set when a final `shutdown` line was already written.
+static SHUTDOWN_LOGGED: AtomicBool = AtomicBool::new(false);
+
 pub fn signal_shutdown() {
     SHUTDOWN.store(true, Ordering::SeqCst);
+}
+
+/// Called from `DllMain` on `DLL_PROCESS_DETACH`.
+///
+/// When Windows says the process is terminating, this appends a final
+/// `shutdown` line inside the LarpHook log folder without taking the logger
+/// lock. Every error is ignored and no panic may escape, because the loader
+/// lock is held here.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn process_detach(process_terminating: bool) {
+    SHUTDOWN.store(true, Ordering::SeqCst);
+    if !process_terminating {
+        return;
+    }
+    let _ = std::panic::catch_unwind(|| {
+        let Some(path) = LOG_PATH.get() else {
+            return;
+        };
+        if SHUTDOWN_LOGGED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        use std::io::Write;
+        let line = format!(
+            "[{}] [INFO ] [core] shutdown\n",
+            larphook_core::logging::timestamp(SystemTime::now())
+        );
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = file.write_all(line.as_bytes());
+            let _ = file.flush();
+        }
+    });
 }
 
 pub fn shutdown_requested() -> bool {
@@ -117,6 +158,12 @@ pub fn shutdown_requested() -> bool {
 pub struct StartOptions {
     /// Ignore config.framework.enabled and load nothing but diagnostics.
     pub safe_mode: bool,
+}
+
+/// The DLL and process paths shown in the loader proof line.
+struct LoaderInfo {
+    dll: PathBuf,
+    process: PathBuf,
 }
 
 /// Backends a caller may inject into the script host. A `None` field keeps the
@@ -221,6 +268,17 @@ impl Runtime {
         loader: Box<dyn NativePluginLoader>,
         backends: ScriptBackends,
     ) -> LarpResult<Startup> {
+        Self::start_inner(layout, host, options, loader, backends, None)
+    }
+
+    fn start_inner(
+        layout: Layout,
+        host: Arc<dyn GameHost>,
+        options: StartOptions,
+        loader: Box<dyn NativePluginLoader>,
+        backends: ScriptBackends,
+        loader_info: Option<&LoaderInfo>,
+    ) -> LarpResult<Startup> {
         let directory_warning = layout.ensure_dirs().err();
         let (config, warnings) = Config::load(&layout.config_path());
         let logger = Arc::new(Logger::new(
@@ -230,6 +288,16 @@ impl Runtime {
             config.logging.retained_files,
         ));
         let _ = larphook_core::logging::install(Arc::clone(&logger));
+        if let Some(info) = loader_info {
+            let _ = LOG_PATH.set(logger.path());
+            let message = larphook_core::logging::loader_loaded_message(
+                VERSION,
+                &info.dll,
+                &info.process,
+                &larphook_core::logging::timestamp(SystemTime::now()),
+            );
+            logger.log_always("loader", &message);
+        }
         logger.log(
             LogLevel::Info,
             "core",
@@ -948,7 +1016,9 @@ impl Runtime {
         }
         self.logger
             .log(LogLevel::Info, "core", None, None, "stopped");
+        self.logger.log_always("core", "shutdown");
         self.logger.flush();
+        SHUTDOWN_LOGGED.store(true, Ordering::SeqCst);
     }
 }
 
@@ -1034,21 +1104,44 @@ fn log_session_warning(logger: &Logger, error: &LarpError) {
     );
 }
 
+/// Full path of the process executable for the loader proof line.
+#[cfg(windows)]
+fn process_path() -> PathBuf {
+    larphook_win::process_path().unwrap_or_else(|| PathBuf::from("<unknown>"))
+}
+
+#[cfg(not(windows))]
+fn process_path() -> PathBuf {
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("<unknown>"))
+}
+
 /// Start the runtime from the DLL path. Called on a thread that is not the
 /// game thread; blocking here is fine and expected. The layout comes from the
 /// DLL path, so the working directory never matters. A second copy of the DLL
 /// under the same Larp folder returns early and starts nothing.
 pub fn start_from_dll(dll: &Path) {
-    let Ok(layout) = Layout::from_dll(dll) else {
+    let dll = std::path::absolute(dll).unwrap_or_else(|_| dll.to_path_buf());
+    let Ok(layout) = Layout::from_dll(&dll) else {
         return;
     };
     #[cfg(windows)]
     if !larphook_win::claim_runtime_once(layout.root()) {
         return;
     }
+    let loader = LoaderInfo {
+        dll,
+        process: process_path(),
+    };
     let build = host_build_info(&layout, &host_build(&layout));
     let host = Arc::new(DetachedHost::new(build));
-    match Runtime::start(layout.clone(), host, StartOptions::default()) {
+    match Runtime::start_inner(
+        layout.clone(),
+        host,
+        StartOptions::default(),
+        default_loader(),
+        ScriptBackends::default(),
+        Some(&loader),
+    ) {
         Ok(Startup::Disabled) => {}
         Ok(Startup::Running(mut runtime)) => {
             let idle = runtime.config.scheduler.idle_sleep_ms;

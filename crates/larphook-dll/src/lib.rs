@@ -26,11 +26,7 @@ mod windows_impl {
     const DLL_PROCESS_DETACH: u32 = 0;
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn DllMain(
-        module: *mut c_void,
-        reason: u32,
-        _reserved: *mut c_void,
-    ) -> i32 {
+    pub extern "system" fn DllMain(module: *mut c_void, reason: u32, reserved: *mut c_void) -> i32 {
         match reason {
             DLL_PROCESS_ATTACH => {
                 // SAFETY: `module` is this DLL's own handle on attach.
@@ -48,8 +44,9 @@ mod windows_impl {
                 }
             }
             DLL_PROCESS_DETACH => {
-                // Under the loader lock: only an atomic store is allowed here.
-                larphook_runtime::signal_shutdown();
+                // Under the loader lock: this sets the stop flag, and on process
+                // termination appends the last log line with every error ignored.
+                larphook_runtime::process_detach(!reserved.is_null());
             }
             _ => {}
         }
@@ -96,6 +93,7 @@ mod tests {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::sync::{Mutex, MutexGuard};
     use std::time::{Duration, Instant};
 
@@ -136,7 +134,7 @@ mod tests {
         }
     }
 
-    /// Build a fake `Larp` folder with the DLL in `mods\larphook.dll`, the
+    /// Build a fake `Larp` folder with the DLL in `mods\\larphook.dll`, the
     /// sample package, and all normal folders.
     fn prepare_root(root: &Path) -> PathBuf {
         let dll = dll_path();
@@ -236,6 +234,26 @@ mod tests {
         );
         assert!(log.contains("LarpHook"), "{log}");
         assert!(log.contains("no compatibility.toml"), "{log}");
+        let first = log.lines().next().unwrap_or_default();
+        assert!(first.contains("[loader] loaded: "), "{first}");
+        let load = larphook_core::logging::parse_loader_loaded(first).expect("proof line facts");
+        assert_eq!(load.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            load.dll.to_ascii_lowercase(),
+            installed.display().to_string().to_ascii_lowercase(),
+            "the loaded line must name the full DLL path"
+        );
+        let process = std::env::current_exe().expect("test executable path");
+        assert_eq!(
+            load.process.to_ascii_lowercase(),
+            process.display().to_string().to_ascii_lowercase(),
+            "the loaded line must name the full process path"
+        );
+        assert!(
+            load.time.contains('T') && load.time.ends_with('Z'),
+            "the loaded line must carry a timestamp: {}",
+            load.time
+        );
         // The DLL stays mapped and its runtime thread keeps running until the
         // process exits, as in the game. Keep the folder so the mapped DLL can
         // be deleted by the OS later instead of failing on drop.
@@ -343,5 +361,49 @@ mod tests {
         assert!(!root.join("LarpHook").exists());
         assert!(!root.join("bin/mods").exists());
         let _ = temp.keep();
+    }
+
+    /// Helper run in a child test process: load the DLL, wait for the log,
+    /// then return so the child process exits and Windows sends
+    /// `DLL_PROCESS_DETACH` to the loader.
+    #[test]
+    fn child_exit_after_loading_dll() {
+        let Some(root) = std::env::var_os("LARPHOOK_EXIT_TEST_ROOT") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let installed = root.join("mods/larphook.dll");
+        let _module = load_dll(&installed);
+        let log_path = root.join("mods/LarpHook/logs/larphook.log");
+        let _ = wait_for_file(&log_path, &["loop tick 1"]);
+    }
+
+    /// The first line of a run says `loaded` with the facts, and process exit
+    /// appends `shutdown` as the last line when the loader sees it safely.
+    #[test]
+    fn the_log_starts_with_loaded_and_ends_with_shutdown_on_process_exit() {
+        let _lock = serial();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Larp Exit Test");
+        prepare_root(&root);
+        let exe = std::env::current_exe().expect("test executable path");
+        let status = Command::new(&exe)
+            .arg("--exact")
+            .arg("tests::child_exit_after_loading_dll")
+            .arg("--nocapture")
+            .env("LARPHOOK_EXIT_TEST_ROOT", &root)
+            .status()
+            .expect("the child test process runs");
+        assert!(status.success(), "the child test process failed: {status}");
+
+        let log_path = root.join("mods/LarpHook/logs/larphook.log");
+        let log = std::fs::read_to_string(&log_path).expect("the log exists after exit");
+        let lines: Vec<&str> = log.lines().filter(|line| !line.trim().is_empty()).collect();
+        assert!(lines.len() >= 3, "the log is too short:\n{log}");
+        assert!(lines[0].contains("[loader] loaded: "), "{log}");
+        assert!(
+            lines.last().is_some_and(|line| line.ends_with("shutdown")),
+            "the log must end with shutdown:\n{log}"
+        );
     }
 }

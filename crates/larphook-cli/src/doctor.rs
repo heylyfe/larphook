@@ -437,8 +437,13 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
         .map(|manifest| manifest.logging)
         .unwrap_or_default();
     let log_path = layout.log_path();
+    let mut last_load = None;
     match fs::read_to_string(&log_path) {
         Ok(text) => {
+            last_load = text
+                .lines()
+                .filter_map(larphook_core::logging::parse_loader_loaded)
+                .next_back();
             let mut lines: Vec<&str> = text
                 .lines()
                 .filter(|line| !line.trim().is_empty())
@@ -467,6 +472,9 @@ pub fn examine(layout: &Layout, show_capabilities: bool) -> Report {
             format!("{} is missing", log_path.display()),
             "Start LarpCity once so LarpHook writes its log, then run doctor again.",
         ),
+    }
+    if let Some(load) = last_load {
+        report.ok("last load", load.one_line());
     }
 
     let _ = show_capabilities; // printed by `Report::print`
