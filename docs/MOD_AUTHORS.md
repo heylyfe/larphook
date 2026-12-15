@@ -22,13 +22,14 @@ my-mod/
   README.md         optional
 ```
 
-Copy the folder into `Larp/mods/LarpHook/packages/` and start LarpCity. The
+Copy the folder into `Larp/mods/LarpHook/packages/` and start LarpCity through
+its `run --execute` launcher (LarpCity loads mods only on that path). The
 folder name does not matter; the `id` in `mod.toml` does.
 
 ```text
 Larp/
   bin/larp.exe
-  mods/LarpHook.dll
+  mods/larphook.dll
   mods/LarpHook/config.toml
   mods/LarpHook/compatibility.toml
   mods/LarpHook/trusted-keys.toml
@@ -108,11 +109,11 @@ All calls are on the script thread and none blocks the game.
 | `Larp.Assets` | `read(name)` returns bytes or `nil, "CODE: reason"`; `size(name)` |
 | `Larp.Audio` | `play(name, opts)`, `stop(handle)`, `setMasterVolume(v)`, `masterVolume()` |
 | `Larp.UI` | `prompt{label, distance, on_activate}`, `removePrompt(id)`, `prompts()` |
-| `Larp.Draw` | `text(text, x, y, size)`, `rect(x, y, w, h)`, `clear()`; inside a frame only |
-| `Larp.World` | `player()` gives x, y, z and heading; `get(name)` |
-| `Larp.Time` | `now()` gives milliseconds since the host started |
-| `Larp.Input` | `isDown(key)`, `mouse()` gives x and y |
-| `Larp.OnFrame` | `Larp.OnFrame(function() ... end)`; one callback, once per host frame |
+| `Larp.Draw` | `text(text, x, y, size)`, `rect(x, y, w, h)`, `clear()`; in LarpCity every call is refused with `UNSUPPORTED` (no draw hook); `larphook-cli mock` records them |
+| `Larp.World` | `player()` gives x, y, z and heading; `get(name)`; refused in LarpCity (no world hook); answers from `--values` in the mock |
+| `Larp.Time` | `now()` gives milliseconds since the host started (the loader's own clock) |
+| `Larp.Input` | `isDown(key)`, `mouse()` gives x and y; refused in LarpCity (no input hook); answers from `--input` in the mock |
+| `Larp.OnFrame` | `Larp.OnFrame(function() ... end)`; one callback; never called in LarpCity (no frame hook), called once per frame in the mock |
 | `Larp.Config` | The package's `config.toml`, read once at load |
 | `Larp.Diagnostics` | `info()` returns module id, counts of errors, timers, subscriptions, sounds, prompts |
 | `Larp.OnUnload` | `Larp.OnUnload(function() ... end)`; one callback, runs at reload and exit |

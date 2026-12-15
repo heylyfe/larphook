@@ -38,8 +38,8 @@ footer { border-top: 1px solid var(--line); padding: 16px 24px 32px; color: var(
 <p class="sub">A mod loader for LarpCity. Development preview 0.5.0.</p>
 </div></header>
 <main>
-<p class="lead">LarpHook is a mod loader for LarpCity. It loads packaged Lua mods in a sandbox, checks their signatures against a trust store, and gives each mod one documented API.</p>
-<p class="lead">The loader, the CLI and the docs work and are tested on Linux and Windows. Nothing inside the game works yet, because there is no verified game hook.</p>
+<p class="lead">LarpHook is a mod loader for LarpCity. LarpCity loads larphook.dll from Larp\mods at startup (LoadLibraryW, DllMain only), and the loader starts packaged Lua mods in a sandbox, checks signatures against a trust store, and gives each mod one documented API.</p>
+<p class="lead">The loader, the CLI and the docs work and are tested on Linux and Windows, including a real LoadLibraryW startup test. LarpCity gives mods no callbacks yet, so drawing, sound, prompts on screen, frame ticks and game state do not work inside the game.</p>
 <p class="note">This page is honest about the split below. Read it before you download.</p>
 <h2>Works today</h2>
 <table class="status works">
@@ -65,7 +65,7 @@ footer { border-top: 1px solid var(--line); padding: 16px 24px 32px; color: var(
 <table class="status missing">
 <thead><tr><th>Area</th><th>Detail</th></tr></thead>
 <tbody>
-<tr><td>Anything inside the game</td><td>No verified game hook exists yet. Drawing, sound, prompts, input, the frame loop and player or world reads reach a stand-in at most, never the game, so a mod cannot see or change anything inside LarpCity.</td></tr>
+<tr><td>Game callbacks: draw, audio, prompt, frame, input, state</td><td>LarpCity v1.3.1 gives mods no callbacks. Drawing, sound, on-screen prompts, input, the frame loop and player or world reads are refused or recorded and do nothing inside the game; only the mock stand-in answers them.</td></tr>
 </tbody>
 </table>
 <h2>Download</h2>
@@ -74,8 +74,8 @@ footer { border-top: 1px solid var(--line); padding: 16px 24px 32px; color: var(
 <p class="size">Windows x64 &#183; 3.0 MiB (3,140,155 bytes)</p>
 <p class="sha">sha256 <code>097f85fbc81547f4d224f6c592bb9544a2187842e6aad2354a9e2e620a94c391</code></p>
 </div>
-<p class="note">The repository is private. GitHub asks for an account that can see it before it serves the zip.</p>
-<p class="note">The zip holds <code>LarpHook.dll</code>, <code>larphook-cli.exe</code>, the docs, three sample mods and <code>README.txt</code>. It is not code signed. Read <a href="https://github.com/heylyfe/larphook/releases/tag/v0.5.0">the release notes</a> first.</p>
+<p class="note">The zip is attached to the GitHub release above. Read the release notes first.</p>
+<p class="note">The zip holds <code>larphook.dll</code>, <code>larphook-cli.exe</code>, <code>install.ps1</code>, <code>uninstall.ps1</code>, the <code>LarpHook</code> config files, the docs, three sample mods and <code>README.txt</code>. It is not code signed. Read <a href="https://github.com/heylyfe/larphook/releases/tag/v0.5.0">the release notes</a> first.</p>
 <h2>API</h2>
 <p><a href="api.html">The API page</a> lists every table and function a mod can call, with parameters, errors, permissions and a short example.</p>
 <h2>Report a problem</h2>

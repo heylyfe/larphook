@@ -16,7 +16,7 @@ says what the block is for.
 - The lint name `unsafe_op_in_unsafe_fn` is not a token occurrence and is not
   counted.
 
-Total unsafe occurrences: 56
+Total unsafe occurrences: 58
 
 ## Where they are
 
@@ -36,14 +36,16 @@ Total unsafe occurrences: 56
 | 89 | Test-only host `has_capability` function with a C signature. |
 | 93 | Test-only host `version` function that returns a static pointer. |
 
-### `crates/larphook-dll/src/lib.rs` (4)
+### `crates/larphook-dll/src/lib.rs` (6)
 
 | Line | Purpose |
 |---|---|
-| 25 | `#[unsafe(no_mangle)]` keeps the exported `DllMain` name that Windows calls. |
-| 34 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
-| 53 | Calls `module_path_of` with the address of `DllMain` to find the DLL path. |
-| 63 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
+| 26 | `#[unsafe(no_mangle)]` keeps the exported `DllMain` name that Windows calls. |
+| 35 | Calls `DisableThreadLibraryCalls` from `DllMain`, a Win32 call. |
+| 59 | Calls `module_path_of` with the address of `DllMain` to find the DLL path. |
+| 83 | `#[unsafe(no_mangle)]` keeps the exported plugin entry name. |
+| 95 | Test-only `unsafe extern "system"` block that imports `LoadLibraryW` for the in-process DLL startup test. |
+| 164 | Test-only call to `LoadLibraryW` with a live NUL-terminated path to the built DLL. |
 
 ### `crates/larphook-host/src/native.rs` (6)
 
